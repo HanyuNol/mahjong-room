@@ -27,7 +27,7 @@ export function OnlineEntryView({
   onOpenRules,
 }: OnlineEntryViewProps) {
   const onlineStatus = useOnlineStatus();
-  const { account } = useAccount();
+  const { enabled: accountsEnabled, account } = useAccount();
   const [nickname, setNickname] = useState(initialNickname);
   const [roomCode, setRoomCode] = useState(initialRoomCode ?? '');
   const [busy, setBusy] = useState(false);
@@ -37,10 +37,10 @@ export function OnlineEntryView({
   const accountNickname = account?.nickname ?? null;
 
   useEffect(() => {
-    if (accountNickname !== null) {
+    if (accountsEnabled && accountNickname !== null) {
       setNickname(accountNickname);
     }
-  }, [accountNickname]);
+  }, [accountsEnabled, accountNickname]);
 
   function validateName(raw: string): string {
     const normalized = normalizeName(raw);
@@ -98,35 +98,37 @@ export function OnlineEntryView({
               规则说明
             </button>
           ) : null}
-          {account === null ? (
-            <button
-              type="button"
-              className="secondary-btn"
-              data-testid="account-button"
-              onClick={() => setAuthOpen(true)}
-            >
-              登录 / 注册
-            </button>
-          ) : (
-            <>
+          {accountsEnabled ? (
+            account === null ? (
               <button
                 type="button"
                 className="secondary-btn"
                 data-testid="account-button"
-                onClick={() => setAccountOpen(true)}
+                onClick={() => setAuthOpen(true)}
               >
-                账号：{account.nickname}
+                登录 / 注册
               </button>
-              <button
-                type="button"
-                className="secondary-btn"
-                data-testid="cloud-records-button"
-                onClick={() => setCloudOpen(true)}
-              >
-                我的战绩
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  data-testid="account-button"
+                  onClick={() => setAccountOpen(true)}
+                >
+                  账号：{account.nickname}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  data-testid="cloud-records-button"
+                  onClick={() => setCloudOpen(true)}
+                >
+                  我的战绩
+                </button>
+              </>
+            )
+          ) : null}
           <button
             type="button"
             className="secondary-btn"
@@ -154,7 +156,7 @@ export function OnlineEntryView({
           <label className="field-label" htmlFor="online-nickname-input">
             好友在座位与牌桌上看到的名字（1–16 个字符）
           </label>
-          {account !== null ? (
+          {accountsEnabled && account !== null ? (
             <p className="panel-note" data-testid="online-account-nickname-hint">
               已登录，默认使用账号昵称（可在账号设置修改；此处修改只影响本次房间昵称）。
             </p>
@@ -229,14 +231,16 @@ export function OnlineEntryView({
           10 分钟内未开始对局会自动解散。
         </p>
       </footer>
-      {authOpen ? <AuthDialog onClose={() => setAuthOpen(false)} /> : null}
-      {accountOpen ? (
+      {accountsEnabled && authOpen ? <AuthDialog onClose={() => setAuthOpen(false)} /> : null}
+      {accountsEnabled && accountOpen ? (
         <AccountDialog
           onClose={() => setAccountOpen(false)}
           onOpenRecords={() => setCloudOpen(true)}
         />
       ) : null}
-      {cloudOpen ? <CloudRecordsDialog onClose={() => setCloudOpen(false)} /> : null}
+      {accountsEnabled && cloudOpen ? (
+        <CloudRecordsDialog onClose={() => setCloudOpen(false)} />
+      ) : null}
     </section>
   );
 }

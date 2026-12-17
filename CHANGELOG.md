@@ -28,6 +28,7 @@
 
 ### 变更
 
+- 新增无账号精简联机部署模式：服务端 `ACCOUNTS_ENABLED=false` 跳过 SQLite 打开与 `/api` 账号/战绩路由，前端构建 `VITE_ACCOUNTS_ENABLED=false` 隐藏登录/注册、账号设置、我的战绩入口，保留本地单机、好友房联机/重连/本房内存历史/规则变体；补充 `Dockerfile`、`render.yaml`、`railway.json` 与 README/OPERATIONS 免费部署说明（GitHub Pages 仅静态，不能运行好友联机 WebSocket 后端）；新增服务端/Web 精简开关测试（37 文件 / 360 测试，E2E 96 项 49 passed / 47 skipped）。
 - FR-14 起在线服务新增可选账号/REST/本地 SQLite 持久化（活跃房间与房间历史仍内存），新环境变量 `MAHJONG_DB_PATH`、`LOBBY_AUTO_DISSOLVE_MS`、`SESSION_TTL_MS`、`COOKIE_SECURE`（见 `.env.example`）；`WEB_ORIGIN=*` 不再下发凭证 CORS 头，账号跨源需显式白名单/同源；`ServerEvent.roomClosed.reason` 与客户端关闭原因新增 `lobby_timeout`，在线大厅/联机入口显示 10 分钟未开局自动解散提示；`RoomViewSnapshot` 在线新增加可选 `handHistory`；账号登录名仅本人可见、对局展示可编辑昵称；本地单机记录/回放仍只在本机；不做公开匹配/公开房间列表；范围/架构规则放开至已确认 FR-14（仍禁止公开匹配、第三方登录、排行榜、Redis/ORM/外部数据库等）。
 - 规则配置成为一等字段：`RuleConfig` 默认仍为标准国标（8 番/可抢杠/截胡/底分 8/82 番固定），FR-13 仅开放 `minFan∈{0,4,8}` 与抢杠和开关；房间/本地/在线快照、存档、回放、对局记录与 AI 请求均携带合法规则；在线协议版本由 1 升至 2（旧客户端提示刷新，前后端需同版本发布）；规则只能由房主在大厅修改、开局后锁定、返回大厅可改并应用于下一局；范围/架构规则放开 FR-13，仍禁止第二套番表/一炮多响/包三家/错和/底分修改与 FR-14 占位。
 - 新增前端偏好 `localStorage` 键 `mahjong.settings.sound`（`"on"`/`"off"`）与 `mahjong.onboarding.dismissed`（`"1"`）；本地/在线大厅与牌桌增加规则说明、音效开关与离线提示，在线入口增加规则说明；弹窗与结算新增焦点陷阱/关闭恢复；PWA 缓存仅生产构建 `mahjong-shell-v1`（清除站点数据会移除）；Playwright 生产预览 webServer（4173）纳入 `pnpm test:e2e`，开发模式不注册 SW；范围/架构规则已放开至 FR-12，FR-13/14 仍待逐个规格闸。

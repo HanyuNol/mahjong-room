@@ -97,7 +97,7 @@ export function LobbyView({
   online = null,
 }: LobbyViewProps) {
   const onlineStatus = useOnlineStatus();
-  const { account, loading: accountLoading, logout } = useAccount();
+  const { enabled: accountsEnabled, account, loading: accountLoading, logout } = useAccount();
   const { soundEnabled, toggleSound, playSound } = useSoundPreference();
   const [authOpen, setAuthOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -331,63 +331,65 @@ export function LobbyView({
         </section>
       ) : null}
 
-      <section
-        className="lobby-panel account-panel"
-        data-testid="account-panel"
-        aria-labelledby="account-panel-title"
-      >
-        <div className="rules-panel-head">
-          <h2 id="account-panel-title">账号（可选）</h2>
-          <span className="panel-note">访客也可正常游玩；仅在线好友房结算记录云端战绩</span>
-        </div>
-        {accountLoading ? (
-          <p className="panel-note">正在检查账号状态…</p>
-        ) : account === null ? (
-          <div className="rules-panel-controls">
-            <p className="panel-note">
-              登录后可跨房间查看在线对局战绩；登录用户名不会展示给其他玩家。
-            </p>
-            <button
-              type="button"
-              className="primary-btn compact-btn"
-              data-testid="account-button"
-              onClick={() => setAuthOpen(true)}
-            >
-              登录 / 注册
-            </button>
+      {accountsEnabled ? (
+        <section
+          className="lobby-panel account-panel"
+          data-testid="account-panel"
+          aria-labelledby="account-panel-title"
+        >
+          <div className="rules-panel-head">
+            <h2 id="account-panel-title">账号（可选）</h2>
+            <span className="panel-note">访客也可正常游玩；仅在线好友房结算记录云端战绩</span>
           </div>
-        ) : (
-          <div className="rules-panel-controls">
-            <p className="panel-note" data-testid="account-status">
-              已登录：<strong>{account.nickname}</strong>
-            </p>
-            <button
-              type="button"
-              className="secondary-btn compact-btn"
-              data-testid="cloud-records-button"
-              onClick={() => setCloudOpen(true)}
-            >
-              我的战绩
-            </button>
-            <button
-              type="button"
-              className="secondary-btn compact-btn"
-              data-testid="account-settings-button"
-              onClick={() => setAccountOpen(true)}
-            >
-              账号设置
-            </button>
-            <button
-              type="button"
-              className="secondary-btn compact-btn"
-              data-testid="logout-button"
-              onClick={() => void logout()}
-            >
-              退出登录
-            </button>
-          </div>
-        )}
-      </section>
+          {accountLoading ? (
+            <p className="panel-note">正在检查账号状态…</p>
+          ) : account === null ? (
+            <div className="rules-panel-controls">
+              <p className="panel-note">
+                登录后可跨房间查看在线对局战绩；登录用户名不会展示给其他玩家。
+              </p>
+              <button
+                type="button"
+                className="primary-btn compact-btn"
+                data-testid="account-button"
+                onClick={() => setAuthOpen(true)}
+              >
+                登录 / 注册
+              </button>
+            </div>
+          ) : (
+            <div className="rules-panel-controls">
+              <p className="panel-note" data-testid="account-status">
+                已登录：<strong>{account.nickname}</strong>
+              </p>
+              <button
+                type="button"
+                className="secondary-btn compact-btn"
+                data-testid="cloud-records-button"
+                onClick={() => setCloudOpen(true)}
+              >
+                我的战绩
+              </button>
+              <button
+                type="button"
+                className="secondary-btn compact-btn"
+                data-testid="account-settings-button"
+                onClick={() => setAccountOpen(true)}
+              >
+                账号设置
+              </button>
+              <button
+                type="button"
+                className="secondary-btn compact-btn"
+                data-testid="logout-button"
+                onClick={() => void logout()}
+              >
+                退出登录
+              </button>
+            </div>
+          )}
+        </section>
+      ) : null}
 
       {online !== null ? (
         <section className="online-room-bar" aria-label="好友联机房间信息">
@@ -762,14 +764,16 @@ export function LobbyView({
         onCancel={() => setDissolveOpen(false)}
         onConfirm={handleDissolveConfirm}
       />
-      {authOpen ? <AuthDialog onClose={() => setAuthOpen(false)} /> : null}
-      {accountOpen ? (
+      {accountsEnabled && authOpen ? <AuthDialog onClose={() => setAuthOpen(false)} /> : null}
+      {accountsEnabled && accountOpen ? (
         <AccountDialog
           onClose={() => setAccountOpen(false)}
           onOpenRecords={() => setCloudOpen(true)}
         />
       ) : null}
-      {cloudOpen ? <CloudRecordsDialog onClose={() => setCloudOpen(false)} /> : null}
+      {accountsEnabled && cloudOpen ? (
+        <CloudRecordsDialog onClose={() => setCloudOpen(false)} />
+      ) : null}
     </section>
   );
 }

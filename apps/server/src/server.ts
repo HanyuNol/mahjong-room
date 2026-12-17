@@ -24,6 +24,7 @@ export interface MahjongServerConfig extends MahjongRoomConfig {
   dbPath?: string;
   sessionTtlMs?: number;
   secureCookies?: boolean;
+  accountsEnabled?: boolean;
 }
 
 const version = readFileSync(resolve(import.meta.dirname, '../../../VERSION'), 'utf8').trim();
@@ -52,6 +53,13 @@ function parseEnvMs(name: string, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+function parseEnvFlag(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim().length === 0) return fallback;
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== 'false' && normalized !== '0';
+}
+
 function resolveDatabasePath(configPath: string | undefined): string {
   if (configPath !== undefined && configPath.trim().length > 0) return configPath;
   const envPath = process.env.MAHJONG_DB_PATH;
@@ -64,18 +72,25 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
   const allowedOrigins = parseAllowedOrigins(config.webOrigin);
   const webDist = resolveWebDistPath(config.webDistPath);
   const now = config.now ?? (() => Date.now());
-  const database = openAccountDatabase({ path: resolveDatabasePath(config.dbPath), now });
-  const accountStore = new SqliteAccountStore(database);
-  const sessionStore = new SqliteSessionStore(database);
-  const cloudRecordStore = new SqliteCloudRecordStore(database);
-  const sessionTtlMs = config.sessionTtlMs ?? parseEnvMs('SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS);
-  const accountService = new AccountService({
-    accountStore,
-    sessionStore,
-    cloudRecordStore,
-    now,
-    sessionTtlMs,
-  });
+  const accountsEnabled = config.accountsEnabled ?? parseEnvFlag('ACCOUNTS_ENABLED', true);
+  let database: ReturnType<typeof openAccountDatabase> | null = null;
+  let accountService: AccountService | null = null;
+  let cloudRecordStore: SqliteCloudRecordStore | null = null;
+  if (accountsEnabled) {
+    database = openAccountDatabase({ path: resolveDatabasePath(config.dbPath), now });
+    const accountStore = new SqliteAccountStore(database);
+    const sessionStore = new SqliteSessionStore(database);
+    cloudRecordStore = new SqliteCloudRecordStore(database);
+    const sessionTtlMs =
+      config.sessionTtlMs ?? parseEnvMs('SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS);
+    accountService = new AccountService({
+      accountStore,
+      sessionStore,
+      cloudRecordStore,
+      now,
+      sessionTtlMs,
+    });
+  }
   const roomConfig: MahjongRoomConfig = {
     ...config,
     now,
@@ -86,9 +101,13 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
     lobbyAutoDissolveMs:
       config.lobbyAutoDissolveMs ??
       parseEnvMs('LOBBY_AUTO_DISSOLVE_MS', DEFAULT_LOBBY_AUTO_DISSOLVE_MS),
-    resolveAccountIdFromCookie: (cookieHeader) =>
-      accountService.resolveAccountIdFromCookie(cookieHeader),
-    cloudRecordStore,
+    ...(accountService !== null && cloudRecordStore !== null
+      ? {
+          resolveAccountIdFromCookie: (cookieHeader: string | undefined) =>
+            accountService.resolveAccountIdFromCookie(cookieHeader),
+          cloudRecordStore,
+        }
+      : {}),
   };
 
   const server = defineServer({
@@ -115,10 +134,12 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
         next();
       });
 
-      registerAccountRoutes(app, accountService, {
-        allowedOrigins,
-        ...(config.secureCookies === undefined ? {} : { secureCookies: config.secureCookies }),
-      });
+      if (accountService !== null) {
+        registerAccountRoutes(app, accountService, {
+          allowedOrigins,
+          ...(config.secureCookies === undefined ? {} : { secureCookies: config.secureCookies }),
+        });
+      }
 
       app.get('/health', (_request, response) => {
         response.json({ status: 'ok', version });
@@ -143,6 +164,7 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
     },
   });
   server.onShutdown(() => {
+    if (database === null) return;
     try {
       database.close();
     } catch {

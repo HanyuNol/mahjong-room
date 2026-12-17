@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AccountApiError, createAccountApi } from '../src/account/accountApi';
+import { parseAccountsEnabled } from '../src/account/config';
 import { parseHandHistoryJson, parseOnlineHandRecord } from '../src/online/handHistory';
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -153,6 +154,15 @@ describe('账号 REST 客户端（accountApi）', () => {
       fetchImpl: mockFetch(async () => jsonResponse({ records: [], summary: { totalHands: 'x' } })),
     });
     await expect(api.listRecords()).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+  });
+
+  it('精简部署开关解析：false/0 关闭，缺省或其他值开启', () => {
+    expect(parseAccountsEnabled(undefined)).toBe(true);
+    expect(parseAccountsEnabled('true')).toBe(true);
+    expect(parseAccountsEnabled('')).toBe(true);
+    expect(parseAccountsEnabled('false')).toBe(false);
+    expect(parseAccountsEnabled(' FALSE ')).toBe(false);
+    expect(parseAccountsEnabled('0')).toBe(false);
   });
 });
 
