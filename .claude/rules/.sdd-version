@@ -1,0 +1,5 @@
+sdd-skills: 0.1.0
+installed: 2026-12-16
+source-skill: init-sdd-project
+source-template: skills/init-sdd-project/templates
+project: 大众麻将（mahjong-room）

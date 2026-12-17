@@ -1,0 +1,44 @@
+# Node 构建产物与依赖
+node_modules/
+dist/
+build/
+.cache/
+*.tsbuildinfo
+
+# 日志
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDE / 操作系统
+/.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 过程性文档与临时文件（不入库）
+/.tmp/
+
+# SQLite 本地数据库与 WAL 文件（不入库）
+/data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# 测试与覆盖率产物
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# 本地工具配置（不入库）
+.zcode/config.json
+.claude/settings.local.json
+
+# 环境与密钥（不入库）
+.env
+.env.local
+.env.*.local
+!.env.example

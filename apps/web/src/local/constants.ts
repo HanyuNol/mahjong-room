@@ -1,0 +1,13 @@
+export const LOCAL_ROOM_CODE = 'MJHALL';
+export const LOCAL_HUMAN_ID = 'local-human';
+export const DEFAULT_NICKNAME = '本地玩家';
+export const BOT_DEADLINE_MS = 300;
+export const DEFAULT_BOT_TIMEOUT_MS = 1500;
+export const NICKNAME_STORAGE_KEY = 'mahjong.local.nickname';
+export const MATCH_RECORDS_STORAGE_KEY = 'mahjong.local.matchRecords';
+export const MAX_LOCAL_MATCH_RECORDS = 50;
+export const LOCAL_REPLAY_DB_NAME = 'mahjong-replays';
+export const LOCAL_REPLAY_STORE_NAME = 'replays';
+export const LOCAL_REPLAY_VERSION = 1;
+export const MAX_LOCAL_REPLAYS = 50;
+export const MAX_REPLAY_ACTIONS = 5000;
