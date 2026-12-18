@@ -76,6 +76,8 @@ function makeController(overrides: Partial<OnlineRoomControllerOptions> = {}) {
     playerIdFactory: () => `player-${(playerCounter += 1)}`,
     scheduler,
     botRunner: { request: (request: BotRequest) => handleBotRequest(request) },
+    botDelayMinMs: 0,
+    botDelayMaxMs: 0,
     onEvent: (event) => events.push(event),
     ...overrides,
   });

@@ -18,6 +18,8 @@ import {
 } from '@mahjong/room';
 import {
   BOT_DEADLINE_MS,
+  DEFAULT_BOT_DELAY_MAX_MS,
+  DEFAULT_BOT_DELAY_MIN_MS,
   DEFAULT_BOT_TIMEOUT_MS,
   LOCAL_HUMAN_ID,
   LOCAL_REPLAY_VERSION,
@@ -67,6 +69,9 @@ interface SessionRuntime {
   seedFactory: () => number;
   botRunner: LocalBotRunner;
   botTimeoutMs: number;
+  botDelayMinMs: number;
+  botDelayMaxMs: number;
+  botDelayRandom: () => number;
 }
 
 interface RestoredState {
@@ -82,10 +87,34 @@ function createDefaultBotRunner(): LocalBotRunner {
   return createWorkerBotRunner();
 }
 
+function parseNonNegativeEnvMs(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim().length === 0) return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
 function resolveRuntime(options: LocalRoomOptions): SessionRuntime {
   const botTimeoutMs = options.botTimeoutMs ?? DEFAULT_BOT_TIMEOUT_MS;
   if (!Number.isInteger(botTimeoutMs) || botTimeoutMs <= 0) {
     throw new RangeError('botTimeoutMs 必须为正整数毫秒');
+  }
+  const isTest = import.meta.env.MODE === 'test';
+  const fallbackMin = isTest ? 0 : DEFAULT_BOT_DELAY_MIN_MS;
+  const fallbackMax = isTest ? 0 : DEFAULT_BOT_DELAY_MAX_MS;
+  const envMin = parseNonNegativeEnvMs(import.meta.env.VITE_BOT_DELAY_MIN_MS, fallbackMin);
+  const envMax = parseNonNegativeEnvMs(import.meta.env.VITE_BOT_DELAY_MAX_MS, fallbackMax);
+  const safeEnvMin = envMin <= envMax ? envMin : fallbackMin;
+  const safeEnvMax = envMin <= envMax ? envMax : fallbackMax;
+  const botDelayMinMs = options.botDelayMinMs ?? safeEnvMin;
+  const botDelayMaxMs = options.botDelayMaxMs ?? safeEnvMax;
+  if (!Number.isInteger(botDelayMinMs) || botDelayMinMs < 0) {
+    throw new RangeError('botDelayMinMs 必须为非负整数毫秒');
+  }
+  if (!Number.isInteger(botDelayMaxMs) || botDelayMaxMs < 0) {
+    throw new RangeError('botDelayMaxMs 必须为非负整数毫秒');
+  }
+  if (botDelayMinMs > botDelayMaxMs) {
+    throw new RangeError('botDelayMinMs 不能大于 botDelayMaxMs');
   }
   return {
     storage: resolveStorage(options.storage),
@@ -96,7 +125,18 @@ function resolveRuntime(options: LocalRoomOptions): SessionRuntime {
     seedFactory: options.seedFactory ?? createRuntimeSeed,
     botRunner: options.botRunner ?? createDefaultBotRunner(),
     botTimeoutMs,
+    botDelayMinMs,
+    botDelayMaxMs,
+    botDelayRandom: options.botDelayRandom ?? Math.random,
   };
+}
+
+function nextBotDelayMs(runtime: SessionRuntime): number {
+  const span = runtime.botDelayMaxMs - runtime.botDelayMinMs + 1;
+  if (span <= 1) return runtime.botDelayMinMs;
+  const raw = runtime.botDelayRandom();
+  const normalized = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999) : 0;
+  return runtime.botDelayMinMs + Math.floor(normalized * span);
 }
 
 function createFreshRoom(runtime: SessionRuntime, hostSeat: SeatIndex): RoomState {
@@ -241,6 +281,20 @@ function createSession(
   let pendingSave: LocalSaveRecord | null = null;
   let saveInFlight: Promise<void> | null = null;
   let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  let botDelayTimer: ReturnType<typeof setTimeout> | null = null;
+  let botDelayResolve: (() => void) | null = null;
+
+  function waitBotDelay(ms: number): Promise<void> {
+    if (ms <= 0 || disposed) return Promise.resolve();
+    return new Promise((resolve) => {
+      botDelayResolve = resolve;
+      botDelayTimer = setTimeout(() => {
+        botDelayTimer = null;
+        botDelayResolve = null;
+        resolve();
+      }, ms);
+    });
+  }
 
   function notify(): void {
     for (const listener of [...listeners]) {
@@ -346,6 +400,13 @@ function createSession(
     while (!disposed && room.status === 'playing') {
       const decision = findNextBotDecision(room);
       if (decision === null) break;
+      const roomBeforeDelay = room;
+      const delay = nextBotDelayMs(runtime);
+      if (delay > 0) {
+        await waitBotDelay(delay);
+      }
+      if (disposed) break;
+      if (room !== roomBeforeDelay) continue;
       const capturedRoom = room;
       const game = capturedRoom.game;
       if (game === null) break;
@@ -503,6 +564,15 @@ function createSession(
       if (resumeTimer !== null) {
         clearTimeout(resumeTimer);
         resumeTimer = null;
+      }
+      if (botDelayTimer !== null) {
+        clearTimeout(botDelayTimer);
+        botDelayTimer = null;
+      }
+      if (botDelayResolve !== null) {
+        const resolve = botDelayResolve;
+        botDelayResolve = null;
+        resolve();
       }
       listeners.clear();
       runtime.botRunner.dispose();

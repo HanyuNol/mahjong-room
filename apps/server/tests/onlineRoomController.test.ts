@@ -85,6 +85,8 @@ function makeController(overrides: Partial<OnlineRoomControllerOptions> = {}) {
     playerIdFactory: () => `player-${(playerCounter += 1)}`,
     scheduler,
     botRunner: { request: (request: BotRequest) => handleBotRequest(request) },
+    botDelayMinMs: 0,
+    botDelayMaxMs: 0,
     onChange: () => {
       changeCount += 1;
     },
@@ -664,6 +666,82 @@ describe('OnlineRoomController 出牌回合倒计时（FR-15）', () => {
   it('turnTimeoutMs 非正整数时拒绝构造', () => {
     expect(() => makeController({ turnTimeoutMs: 0 })).toThrow(RangeError);
     expect(() => makeController({ turnTimeoutMs: 1.5 })).toThrow(RangeError);
+  });
+});
+
+describe('OnlineRoomController 人机随机延迟（FR-16）', () => {
+  it('人机每次行动在 [botDelayMinMs, botDelayMaxMs] 随机延迟后执行，不立即落子', async () => {
+    const scheduler = new FakeScheduler();
+    const randoms = [0, 0.999999];
+    let randomIndex = 0;
+    const { controller } = makeController({
+      scheduler,
+      botDelayMinMs: 1000,
+      botDelayMaxMs: 10000,
+      botDelayRandom: () => randoms[Math.min(randomIndex++, randoms.length - 1)]!,
+    });
+    controller.join('h', '甲');
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 1, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 2, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 3, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'startGame' }));
+    await scheduler.advance(0);
+    const view = viewOf(controller, 0)!;
+    const discard = view.legalActions.find((action) => action.type === 'discard');
+    expect(discard).toBeDefined();
+    const beforeHuman = controller.getPublicState()!.revision;
+    expectOk(send(controller, 'h', { type: 'submitGameAction', action: discard }));
+    const afterHuman = controller.getPublicState()!.revision;
+    expect(afterHuman).toBeGreaterThan(beforeHuman);
+    expect(randomIndex).toBe(1);
+
+    // 第一次人机延迟 = 1000 + floor(0 * 9001) = 1000ms
+    await scheduler.advance(999);
+    expect(controller.getPublicState()!.revision).toBe(afterHuman);
+    await scheduler.advance(1);
+    const afterFirstBot = controller.getPublicState()!.revision;
+    expect(afterFirstBot).toBeGreaterThan(afterHuman);
+
+    // 下一次人机延迟 = 1000 + floor(0.999999 * 9001) = 9999? 计算为 1000+8999=9999? 这里只断言未立即执行且在区间内到时执行。
+    await scheduler.advance(999);
+    expect(controller.getPublicState()!.revision).toBe(afterFirstBot);
+    await scheduler.advance(9001);
+    expect(controller.getPublicState()!.revision).toBeGreaterThan(afterFirstBot);
+    controller.dispose();
+  });
+
+  it('botDelay 配置非法时拒绝构造', () => {
+    expect(() => makeController({ botDelayMinMs: -1 })).toThrow(RangeError);
+    expect(() => makeController({ botDelayMaxMs: 1.5 })).toThrow(RangeError);
+    expect(() => makeController({ botDelayMinMs: 200, botDelayMaxMs: 100 })).toThrow(RangeError);
+  });
+
+  it('默认人机延迟区间为 1000–10000ms', async () => {
+    const scheduler = new FakeScheduler();
+    let playerCounter = 0;
+    const controller = new OnlineRoomController({
+      code: 'ABC234',
+      seedFactory: () => 42,
+      playerIdFactory: () => `player-${(playerCounter += 1)}`,
+      scheduler,
+      botRunner: { request: (request: BotRequest) => handleBotRequest(request) },
+    });
+    controller.join('h', '甲');
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 1, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 2, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 3, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'startGame' }));
+    await scheduler.advance(0);
+    const discard = viewOf(controller, 0)!.legalActions.find(
+      (action) => action.type === 'discard',
+    )!;
+    expectOk(send(controller, 'h', { type: 'submitGameAction', action: discard }));
+    const revision = controller.getPublicState()!.revision;
+    await scheduler.advance(999);
+    expect(controller.getPublicState()!.revision).toBe(revision);
+    await scheduler.advance(9001);
+    expect(controller.getPublicState()!.revision).toBeGreaterThan(revision);
+    controller.dispose();
   });
 });
 

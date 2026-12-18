@@ -90,6 +90,10 @@ export interface LocalRoomOptions {
   replayIdFactory?: () => string;
   now?: () => number;
   botTimeoutMs?: number;
+  /** 人机行动随机延迟范围（毫秒，含端点）；默认 1000–10000（测试模式 0）。 */
+  botDelayMinMs?: number;
+  botDelayMaxMs?: number;
+  botDelayRandom?: () => number;
   seedFactory?: () => number;
   botRunner?: LocalBotRunner;
 }

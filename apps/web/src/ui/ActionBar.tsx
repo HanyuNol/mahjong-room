@@ -9,6 +9,7 @@ interface ActionBarProps {
   onAction: (action: Action) => void;
   disabled: boolean;
   waitingText: string | null;
+  highlightHu?: boolean;
 }
 
 export function ActionBar({
@@ -19,6 +20,7 @@ export function ActionBar({
   onAction,
   disabled,
   waitingText,
+  highlightHu = false,
 }: ActionBarProps) {
   if (waitingText !== null) {
     return (
@@ -36,7 +38,7 @@ export function ActionBar({
         <button
           key={button.id}
           type="button"
-          className={`action-btn action-btn--${button.kind}${button.isHu ? ' action-btn--hu' : ''}`}
+          className={`action-btn action-btn--${button.kind}${button.isHu ? ' action-btn--hu' : ''}${highlightHu && button.isHu ? ' action-btn--hu-pulse' : ''}`}
           data-testid={button.testId}
           data-action-kind={button.kind}
           aria-label={button.ariaLabel}

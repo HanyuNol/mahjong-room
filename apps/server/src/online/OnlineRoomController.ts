@@ -53,6 +53,8 @@ import type { CloudHandInput, CloudRecordStore } from '../account/stores';
 
 export const DEFAULT_RESPONSE_TIMEOUT_MS = 15_000;
 export const DEFAULT_TURN_TIMEOUT_MS = 20_000;
+export const DEFAULT_BOT_DELAY_MIN_MS = 1_000;
+export const DEFAULT_BOT_DELAY_MAX_MS = 10_000;
 export const DEFAULT_RECONNECT_WINDOW_MS = 300_000;
 export const DEFAULT_EMPTY_ROOM_CLEANUP_MS = 300_000;
 export const DEFAULT_LOBBY_AUTO_DISSOLVE_MS = 600_000;
@@ -94,7 +96,10 @@ export interface OnlineRoomControllerOptions {
   tokenFactory?: () => string;
   scheduler?: OnlineScheduler;
   botRunner?: OnlineBotRunner;
-  botDelayMs?: number;
+  /** 人机行动随机延迟范围（毫秒，含端点）；默认 1000–10000。 */
+  botDelayMinMs?: number;
+  botDelayMaxMs?: number;
+  botDelayRandom?: () => number;
   cloudRecordStore?: CloudRecordStore;
   roomInstanceId?: string;
   now?: () => number;
@@ -150,6 +155,12 @@ function defaultTokenFactory(): string {
 function assertPositiveInteger(value: number, name: string): void {
   if (!Number.isInteger(value) || value <= 0) {
     throw new RangeError(`${name} 必须为正整数毫秒`);
+  }
+}
+
+function assertNonNegativeInteger(value: number, name: string): void {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${name} 必须为非负整数毫秒`);
   }
 }
 
@@ -250,7 +261,9 @@ export class OnlineRoomController {
   private readonly tokenFactory: () => string;
   private readonly scheduler: OnlineScheduler;
   private readonly botRunner: OnlineBotRunner;
-  private readonly botDelayMs: number;
+  private readonly botDelayMinMs: number;
+  private readonly botDelayMaxMs: number;
+  private readonly botDelayRandom: () => number;
   private readonly cloudRecordStore: CloudRecordStore | null;
   private readonly roomInstanceId: string;
   private readonly now: () => number;
@@ -286,6 +299,13 @@ export class OnlineRoomController {
     assertPositiveInteger(timeout, 'responseTimeoutMs');
     const turnTimeout = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
     assertPositiveInteger(turnTimeout, 'turnTimeoutMs');
+    const botDelayMin = options.botDelayMinMs ?? DEFAULT_BOT_DELAY_MIN_MS;
+    assertNonNegativeInteger(botDelayMin, 'botDelayMinMs');
+    const botDelayMax = options.botDelayMaxMs ?? DEFAULT_BOT_DELAY_MAX_MS;
+    assertNonNegativeInteger(botDelayMax, 'botDelayMaxMs');
+    if (botDelayMin > botDelayMax) {
+      throw new RangeError('botDelayMinMs 不能大于 botDelayMaxMs');
+    }
     const reconnectWindow = options.reconnectWindowMs ?? DEFAULT_RECONNECT_WINDOW_MS;
     assertPositiveInteger(reconnectWindow, 'reconnectWindowMs');
     const emptyCleanup = options.emptyRoomCleanupMs ?? DEFAULT_EMPTY_ROOM_CLEANUP_MS;
@@ -303,7 +323,9 @@ export class OnlineRoomController {
     this.tokenFactory = options.tokenFactory ?? defaultTokenFactory;
     this.scheduler = options.scheduler ?? defaultScheduler;
     this.botRunner = options.botRunner ?? defaultBotRunner;
-    this.botDelayMs = options.botDelayMs ?? 0;
+    this.botDelayMinMs = botDelayMin;
+    this.botDelayMaxMs = botDelayMax;
+    this.botDelayRandom = options.botDelayRandom ?? Math.random;
     this.cloudRecordStore = options.cloudRecordStore ?? null;
     this.roomInstanceId = options.roomInstanceId ?? randomUUID();
     this.now = options.now ?? (() => Date.now());
@@ -1213,13 +1235,21 @@ export class OnlineRoomController {
     return null;
   }
 
+  private nextBotDelayMs(): number {
+    const span = this.botDelayMaxMs - this.botDelayMinMs + 1;
+    if (span <= 1) return this.botDelayMinMs;
+    const raw = this.botDelayRandom();
+    const normalized = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999) : 0;
+    return this.botDelayMinMs + Math.floor(normalized * span);
+  }
+
   private scheduleBotPump(): void {
     if (this.disposed || this.botRunning || this.botTimer !== null) return;
     if (this.findNextBotDecision() === null) return;
     this.botTimer = this.scheduler.setTimeout(() => {
       this.botTimer = null;
       void this.runBotStep();
-    }, this.botDelayMs);
+    }, this.nextBotDelayMs());
   }
 
   private async runBotStep(): Promise<void> {

@@ -13,6 +13,8 @@ import {
   type MahjongRoomConfig,
 } from './rooms/MahjongRoom';
 import {
+  DEFAULT_BOT_DELAY_MAX_MS,
+  DEFAULT_BOT_DELAY_MIN_MS,
   DEFAULT_EMPTY_ROOM_CLEANUP_MS,
   DEFAULT_LOBBY_AUTO_DISSOLVE_MS,
   DEFAULT_RECONNECT_WINDOW_MS,
@@ -54,6 +56,13 @@ function parseEnvMs(name: string, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+function parseEnvNonNegativeMs(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim().length === 0) return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
 function parseEnvFlag(name: string, fallback: boolean): boolean {
   const raw = process.env[name];
   if (raw === undefined || raw.trim().length === 0) return fallback;
@@ -92,9 +101,21 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
       sessionTtlMs,
     });
   }
+  const botDelayFallbackMin = process.env.NODE_ENV === 'test' ? 0 : DEFAULT_BOT_DELAY_MIN_MS;
+  const botDelayFallbackMax = process.env.NODE_ENV === 'test' ? 0 : DEFAULT_BOT_DELAY_MAX_MS;
+  let botDelayMinMs =
+    config.botDelayMinMs ?? parseEnvNonNegativeMs('BOT_DELAY_MIN_MS', botDelayFallbackMin);
+  let botDelayMaxMs =
+    config.botDelayMaxMs ?? parseEnvNonNegativeMs('BOT_DELAY_MAX_MS', botDelayFallbackMax);
+  if (botDelayMinMs > botDelayMaxMs) {
+    botDelayMinMs = botDelayFallbackMin;
+    botDelayMaxMs = botDelayFallbackMax;
+  }
   const roomConfig: MahjongRoomConfig = {
     ...config,
     now,
+    botDelayMinMs,
+    botDelayMaxMs,
     turnTimeoutMs: config.turnTimeoutMs ?? parseEnvMs('TURN_TIMEOUT_MS', DEFAULT_TURN_TIMEOUT_MS),
     reconnectWindowMs:
       config.reconnectWindowMs ?? parseEnvMs('RECONNECT_WINDOW_MS', DEFAULT_RECONNECT_WINDOW_MS),

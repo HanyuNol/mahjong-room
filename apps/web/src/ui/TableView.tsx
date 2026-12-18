@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { analyzeHandAdvice } from '@mahjong/ai';
 import type { Action, PlayerView, Tile } from '@mahjong/core';
 import { ActionBar } from './ActionBar';
 import { DissolveConfirm } from './DissolveConfirm';
+import { FanTableDialog } from './FanTableDialog';
+import { HandAssistant } from './HandAssistant';
 import type { RunCommand } from './RoomCommand';
 import { RiverBoard, SeatPanel, type SeatCountdown } from './SeatPanel';
 import { SettlementPanel } from './SettlementPanel';
@@ -79,11 +82,19 @@ export function TableView({
   const [dissolveOpen, setDissolveOpen] = useState(false);
   const [dissolveBusy, setDissolveBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [fanTableOpen, setFanTableOpen] = useState(false);
   const menuRef = useFocusTrap<HTMLElement>(menuOpen);
   const lockedRef = useRef(false);
   const previousSnapshotRef = useRef<RoomViewSnapshot | null>(null);
   const { soundEnabled, toggleSound, playSound } = useSoundPreference();
   const countdown = useTurnCountdown(snapshot.turnTimer ?? null);
+  const advice = useMemo(
+    () =>
+      view === null || snapshot.status !== 'playing'
+        ? null
+        : analyzeHandAdvice(view, snapshot.ruleConfig),
+    [view, snapshot.ruleConfig, snapshot.status],
+  );
 
   useEffect(() => {
     lockedRef.current = false;
@@ -152,6 +163,10 @@ export function TableView({
   const activeSelected = canDiscard && selected !== null ? selected : null;
   const selectedTile =
     activeSelected !== null && discardable.has(activeSelected.tile) ? activeSelected.tile : null;
+  const recommendedTile =
+    advice !== null && !advice.canWinNow && canDiscard && advice.recommendedDiscard !== null
+      ? advice.recommendedDiscard.tile
+      : null;
   const waitingText = snapshot.status === 'playing' && !snapshot.awaitingHuman ? status.text : null;
   const opponentSeats = SEAT_INDICES.filter((seat) => seat !== snapshot.humanSeat);
   const turnTimer = snapshot.turnTimer ?? null;
@@ -305,6 +320,18 @@ export function TableView({
                     <button
                       type="button"
                       className="table-menu-item"
+                      data-testid="fan-table-button"
+                      onClick={() => {
+                        playSound('click');
+                        setFanTableOpen(true);
+                      }}
+                    >
+                      <span>番型规则</span>
+                      <small>82 番表</small>
+                    </button>
+                    <button
+                      type="button"
+                      className="table-menu-item"
                       data-testid="sound-toggle"
                       aria-pressed={soundEnabled}
                       aria-label={soundEnabled ? '关闭音效' : '开启音效'}
@@ -407,14 +434,26 @@ export function TableView({
         </div>
 
         <div className="hand-zone" data-testid="hand-zone">
+          {advice !== null ? (
+            <HandAssistant
+              advice={advice}
+              ruleConfig={snapshot.ruleConfig}
+              onOpenFanTable={() => {
+                playSound('click');
+                setFanTableOpen(true);
+              }}
+            />
+          ) : null}
           <div className="hand-row" data-testid="hand-row" role="group" aria-label="我的手牌">
             {handSlots.map((slot) => {
               const selectable = canDiscard && discardable.has(slot.tile);
               const isSelected = activeSelected !== null && activeSelected.key === slot.key;
+              const isRecommended = recommendedTile !== null && slot.tile === recommendedTile;
               const classes = [
                 'hand-tile',
                 slot.source === 'drawn' ? 'hand-tile--drawn' : '',
                 isSelected ? 'hand-tile--selected' : '',
+                isRecommended ? 'hand-tile--recommended' : '',
                 selectable ? '' : 'hand-tile--disabled',
               ]
                 .filter(Boolean)
@@ -429,6 +468,7 @@ export function TableView({
                   data-source={slot.source}
                   data-selectable={selectable ? 'true' : 'false'}
                   data-drawn={slot.source === 'drawn' ? 'true' : undefined}
+                  data-recommended={isRecommended ? 'true' : undefined}
                   aria-label={tileName(slot.tile)}
                   aria-pressed={isSelected}
                   disabled={!selectable || locked}
@@ -447,6 +487,7 @@ export function TableView({
             onAction={submitAction}
             disabled={locked}
             waitingText={waitingText}
+            highlightHu={advice?.canWinNow === true}
           />
         </div>
       </div>
@@ -461,6 +502,9 @@ export function TableView({
           showRecordNote={online === null}
           onRequestDissolve={canDissolve ? () => setDissolveOpen(true) : null}
         />
+      ) : null}
+      {fanTableOpen ? (
+        <FanTableDialog ruleConfig={snapshot.ruleConfig} onClose={() => setFanTableOpen(false)} />
       ) : null}
       <DissolveConfirm
         open={dissolveOpen}

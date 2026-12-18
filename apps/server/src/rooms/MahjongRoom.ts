@@ -32,7 +32,8 @@ export interface MahjongRoomConfig {
   playerIdFactory?: () => string;
   tokenFactory?: () => string;
   botRunner?: OnlineBotRunner;
-  botDelayMs?: number;
+  botDelayMinMs?: number;
+  botDelayMaxMs?: number;
   resolveAccountIdFromCookie?: (cookieHeader: string | undefined) => number | null;
   cloudRecordStore?: CloudRecordStore;
   roomInstanceIdFactory?: () => string;
@@ -135,8 +136,11 @@ export class MahjongRoom extends Room<{ state: MahjongRoomState }> {
     if (this.roomConfig.botRunner !== undefined) {
       controllerOptions.botRunner = this.roomConfig.botRunner;
     }
-    if (this.roomConfig.botDelayMs !== undefined) {
-      controllerOptions.botDelayMs = this.roomConfig.botDelayMs;
+    if (this.roomConfig.botDelayMinMs !== undefined) {
+      controllerOptions.botDelayMinMs = this.roomConfig.botDelayMinMs;
+    }
+    if (this.roomConfig.botDelayMaxMs !== undefined) {
+      controllerOptions.botDelayMaxMs = this.roomConfig.botDelayMaxMs;
     }
     if (this.roomConfig.lobbyAutoDissolveMs !== undefined) {
       controllerOptions.lobbyAutoDissolveMs = this.roomConfig.lobbyAutoDissolveMs;

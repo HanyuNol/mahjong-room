@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RULE_CONFIG,
   TILE_KINDS,
@@ -488,6 +488,65 @@ describe('人机调度、容错与销毁', () => {
       const snapshot = session!.getSnapshot();
       return snapshot.awaitingHuman || snapshot.status === 'settled';
     });
+    session.dispose();
+  });
+
+  it('人机行动前按设定区间随机延迟（FR-16），销毁时取消等待', async () => {
+    vi.useFakeTimers();
+    try {
+      const runner = createScriptedRunner((request) => ({
+        requestId: request.requestId,
+        action: request.legalActions[0]!,
+      }));
+      const session = createSession({
+        seedFactory: () => 42,
+        botRunner: runner,
+        botDelayMinMs: 1000,
+        botDelayMaxMs: 10000,
+        botDelayRandom: () => 0,
+      });
+      fillAllBots(session, 'easy');
+      session.startGame();
+      session.submitHumanAction(firstLegalHumanAction(session.getSnapshot().playerView!));
+      expect(runner.requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(runner.requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runner.requests.length).toBeGreaterThan(0);
+      session.dispose();
+
+      const disposedRunner = createScriptedRunner((request) => ({
+        requestId: request.requestId,
+        action: request.legalActions[0]!,
+      }));
+      const disposedSession = createSession({
+        seedFactory: () => 43,
+        botRunner: disposedRunner,
+        botDelayMinMs: 500,
+        botDelayMaxMs: 500,
+        botDelayRandom: () => 0,
+      });
+      fillAllBots(disposedSession, 'easy');
+      disposedSession.startGame();
+      disposedSession.submitHumanAction(
+        firstLegalHumanAction(disposedSession.getSnapshot().playerView!),
+      );
+      disposedSession.dispose();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(disposedRunner.requests).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('人机延迟选项非法时抛 RangeError，测试模式默认 0 延迟', () => {
+    expect(() => createLocalRoom({ storage: null, botDelayMinMs: -1 })).toThrow(RangeError);
+    expect(() =>
+      createLocalRoom({ storage: null, botDelayMinMs: 200, botDelayMaxMs: 100 }),
+    ).toThrow(RangeError);
+    const session = createPlayingSession(42);
+    const snapshot = session.getSnapshot();
+    expect(snapshot.status).toBe('playing');
     session.dispose();
   });
 
