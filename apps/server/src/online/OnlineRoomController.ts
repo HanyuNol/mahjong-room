@@ -12,6 +12,7 @@ import {
   normalizeName,
   RoomRuleError,
   assertValidRoomState,
+  autoDiscard as roomAutoDiscard,
   autoPassClaim as roomAutoPassClaim,
   clearBot as roomClearBot,
   createRoom,
@@ -51,8 +52,9 @@ import {
 import type { CloudHandInput, CloudRecordStore } from '../account/stores';
 
 export const DEFAULT_RESPONSE_TIMEOUT_MS = 15_000;
-export const DEFAULT_RECONNECT_WINDOW_MS = 60_000;
-export const DEFAULT_EMPTY_ROOM_CLEANUP_MS = 60_000;
+export const DEFAULT_TURN_TIMEOUT_MS = 20_000;
+export const DEFAULT_RECONNECT_WINDOW_MS = 300_000;
+export const DEFAULT_EMPTY_ROOM_CLEANUP_MS = 300_000;
 export const DEFAULT_LOBBY_AUTO_DISSOLVE_MS = 600_000;
 export const MAX_ROOM_HAND_HISTORY = 100;
 export const BOT_DEADLINE_MS = 300;
@@ -83,6 +85,7 @@ export interface OnlineBotRunner {
 export interface OnlineRoomControllerOptions {
   code: string;
   responseTimeoutMs?: number;
+  turnTimeoutMs?: number;
   reconnectWindowMs?: number;
   emptyRoomCleanupMs?: number;
   lobbyAutoDissolveMs?: number;
@@ -238,6 +241,7 @@ interface PlayerSessionRecord {
 export class OnlineRoomController {
   private readonly code: string;
   private readonly responseTimeoutMs: number;
+  private readonly turnTimeoutMs: number;
   private readonly reconnectWindowMs: number;
   private readonly emptyRoomCleanupMs: number;
   private readonly lobbyAutoDissolveMs: number;
@@ -271,12 +275,17 @@ export class OnlineRoomController {
   private botRunning = false;
   private claimTimer: unknown = null;
   private claimKey: string | null = null;
+  private turnTimer: unknown = null;
+  private turnKey: string | null = null;
+  private turnDeadlineAt = 0;
   private emptyRoomCleanupTimer: unknown = null;
   private lobbyTimer: unknown = null;
 
   constructor(options: OnlineRoomControllerOptions) {
     const timeout = options.responseTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
     assertPositiveInteger(timeout, 'responseTimeoutMs');
+    const turnTimeout = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
+    assertPositiveInteger(turnTimeout, 'turnTimeoutMs');
     const reconnectWindow = options.reconnectWindowMs ?? DEFAULT_RECONNECT_WINDOW_MS;
     assertPositiveInteger(reconnectWindow, 'reconnectWindowMs');
     const emptyCleanup = options.emptyRoomCleanupMs ?? DEFAULT_EMPTY_ROOM_CLEANUP_MS;
@@ -285,6 +294,7 @@ export class OnlineRoomController {
     assertPositiveInteger(lobbyTimeout, 'lobbyAutoDissolveMs');
     this.code = options.code;
     this.responseTimeoutMs = timeout;
+    this.turnTimeoutMs = turnTimeout;
     this.reconnectWindowMs = reconnectWindow;
     this.emptyRoomCleanupMs = emptyCleanup;
     this.lobbyAutoDissolveMs = lobbyTimeout;
@@ -471,6 +481,12 @@ export class OnlineRoomController {
     record.disconnected = false;
     this.sessionToPlayer.set(sessionId, playerId);
     this.playerToSession.set(playerId, sessionId);
+    // 重连到当前出牌回合时获得一个完整出牌倒计时。
+    if (this.turnTimer !== null) {
+      this.scheduler.clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+    this.turnKey = null;
     const result = runRoomAction(() => roomSetHumanConnected(this.state!, playerId, true));
     this.commitResult(result);
     if (this.currentClaimPlan() !== null) {
@@ -565,8 +581,18 @@ export class OnlineRoomController {
         minFan: this.state.ruleConfig.minFan as 0 | 4 | 8,
         allowRobbingKong: this.state.ruleConfig.allowRobbingKong,
       },
+      turnDeadlineAt: this.turnDeadlineAt,
+      turnTimeoutMs: this.turnTimeoutMs,
       revision: this.revision,
     };
+  }
+
+  getTurnDeadlineAt(): number {
+    return this.turnDeadlineAt;
+  }
+
+  getTurnTimeoutMs(): number {
+    return this.turnTimeoutMs;
   }
 
   getSeatForSession(sessionId: string): SeatIndex | null {
@@ -744,9 +770,11 @@ export class OnlineRoomController {
     }
     this.revision += 1;
     this.syncClaimTimer();
+    this.syncTurnTimer();
     this.scheduleBotPump();
     this.syncEmptyRoomCleanup();
     this.syncLobbyTimer(previousStatus);
+    this.resyncOfflinePlayerTimers(previousStatus, nextState.status);
     this.onChange();
     for (const event of events) {
       this.onEvent(event);
@@ -880,6 +908,10 @@ export class OnlineRoomController {
       this.scheduler.clearTimeout(this.claimTimer);
       this.claimTimer = null;
     }
+    if (this.turnTimer !== null) {
+      this.scheduler.clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
     if (this.emptyRoomCleanupTimer !== null) {
       this.scheduler.clearTimeout(this.emptyRoomCleanupTimer);
       this.emptyRoomCleanupTimer = null;
@@ -892,6 +924,8 @@ export class OnlineRoomController {
       this.clearPlayerReconnectTimer(record);
     }
     this.claimKey = null;
+    this.turnKey = null;
+    this.turnDeadlineAt = 0;
   }
 
   private countConnectedHumans(): number {
@@ -969,18 +1003,101 @@ export class OnlineRoomController {
     if (this.disposed || this.closing) return;
     const record = this.players.get(playerId);
     if (record === undefined || !record.disconnected) return;
-    this.removePlayerRecord(playerId);
     const state = this.state;
-    if (state === null || state.status === 'closed') return;
-    if (state.status === 'lobby' || state.status === 'settled') {
-      try {
-        const result = runRoomAction(() => roomLeaveRoom(state, playerId));
-        this.commitResult(result);
-      } catch {
-        // 玩家可能已被其他清理路径移除
-      }
+    if (state === null || state.status === 'closed') {
+      this.removePlayerRecord(playerId);
+      return;
     }
-    // playing：令牌已失效，保留离线座位（不自动转人机/不代打），等待或由房主解散。
+    if (state.status === 'playing') {
+      // 对局中保留离线座位与重连令牌（房间存活期间可随时重连）；不自动转人机/代打。
+      return;
+    }
+    this.removePlayerRecord(playerId);
+    try {
+      const result = runRoomAction(() => roomLeaveRoom(state, playerId));
+      this.commitResult(result);
+    } catch {
+      // 玩家可能已被其他清理路径移除
+    }
+  }
+
+  /** 对局结束回到 settled/lobby 时，给已离线且无计时器的玩家重新一个完整重连窗口。 */
+  private resyncOfflinePlayerTimers(
+    previousStatus: RoomState['status'] | null,
+    nextStatus: RoomState['status'],
+  ): void {
+    if (this.closing || this.disposed) return;
+    if (previousStatus !== 'playing') return;
+    if (nextStatus !== 'settled' && nextStatus !== 'lobby') return;
+    for (const [playerId, record] of this.players) {
+      if (!record.disconnected || record.reconnectTimer !== null) continue;
+      if (this.findHumanSeatForPlayer(playerId) === null) continue;
+      record.reconnectTimer = this.scheduler.setTimeout(() => {
+        record.reconnectTimer = null;
+        this.expirePlayer(playerId);
+      }, this.reconnectWindowMs);
+    }
+  }
+
+  private turnKeyForState(state: RoomState): string | null {
+    if (state.status !== 'playing' || state.game === null) return null;
+    const game = state.game;
+    if (game.phase !== 'discard') return null;
+    const occupant = state.seats[game.currentSeat];
+    if (occupant.kind !== 'human') return null;
+    return `${game.currentSeat}:${game.actionSeq}:${game.discards.length}`;
+  }
+
+  private clearTurnTimer(): void {
+    if (this.turnTimer !== null) {
+      this.scheduler.clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+    this.turnKey = null;
+    this.turnDeadlineAt = 0;
+  }
+
+  private syncTurnTimer(): void {
+    if (this.closing || this.disposed) {
+      this.clearTurnTimer();
+      return;
+    }
+    const state = this.state;
+    const key = state === null ? null : this.turnKeyForState(state);
+    if (state === null || key === null) {
+      this.clearTurnTimer();
+      return;
+    }
+    if (this.turnKey === key && this.turnTimer !== null) return;
+    if (this.turnTimer !== null) {
+      this.scheduler.clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+    this.turnKey = key;
+    this.turnDeadlineAt = this.now() + this.turnTimeoutMs;
+    this.turnTimer = this.scheduler.setTimeout(() => {
+      this.handleTurnTimeout(key);
+    }, this.turnTimeoutMs);
+  }
+
+  private handleTurnTimeout(key: string): void {
+    this.turnTimer = null;
+    if (this.disposed || this.closing) return;
+    const state = this.state;
+    if (state === null || state.status !== 'playing' || state.game === null) return;
+    if (this.turnKeyForState(state) !== key) return;
+    if (state.game.phase !== 'discard') return;
+    const seat = state.game.currentSeat;
+    try {
+      const result = runRoomAction(() => roomAutoDiscard(state, seat));
+      this.commitResult(result);
+    } catch (error) {
+      console.error(
+        `[online] 出牌回合超时自动打出失败：${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      this.clearTurnTimer();
+      this.onChange();
+    }
   }
 
   private currentClaimPlan(): { key: string } | null {

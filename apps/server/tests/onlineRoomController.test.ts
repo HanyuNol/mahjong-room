@@ -592,9 +592,78 @@ describe('OnlineRoomController 响应超时', () => {
           !afterView.legalActions.some((action) => action.type === 'claim'),
       ).toBe(true);
     }
-    // 超时后若已离开 claim 阶段，不应残留计时器
-    expect(scheduler.pendingCount).toBe(0);
+    // 超时后若已进入下一真人出牌回合，允许存在新的出牌倒计时；但不应再次触发 claimTimeout。
+    expect(events.filter((event) => event.type === 'claimTimeout')).toHaveLength(1);
+    await scheduler.advance(1);
+    expect(events.filter((event) => event.type === 'claimTimeout')).toHaveLength(1);
     controller.dispose();
+  });
+});
+
+describe('OnlineRoomController 出牌回合倒计时（FR-15）', () => {
+  it('真人出牌 20 秒超时自动打出摸到的牌；离线座位同样超时打出', async () => {
+    const scheduler = new FakeScheduler();
+    const { controller } = makeController({
+      scheduler,
+      now: () => scheduler.now,
+      seedFactory: () => 42,
+      turnTimeoutMs: 20_000,
+    });
+    controller.join('s0', '甲');
+    controller.join('s1', '乙');
+    expectOk(send(controller, 's0', { type: 'fillBot', seat: 2, difficulty: 'easy' }));
+    expectOk(send(controller, 's0', { type: 'fillBot', seat: 3, difficulty: 'easy' }));
+    expectOk(send(controller, 's0', { type: 'startGame' }));
+    await scheduler.advance(0);
+    const viewBefore = viewOf(controller, 0)!;
+    expect(viewBefore.phase).toBe('discard');
+    const drawn = viewBefore.drawnTile!;
+    expect(drawn).not.toBeNull();
+    expect(controller.getPublicState()).toMatchObject({
+      turnTimeoutMs: 20_000,
+      turnDeadlineAt: 20_000,
+    });
+
+    const token = controller.getReconnectTokenForSession('s0');
+    controller.disconnect('s0');
+    await scheduler.advance(19_999);
+    expect(viewOf(controller, 0)!.discards).toHaveLength(0);
+    await scheduler.advance(1);
+    expect(viewOf(controller, 0)!.discards[0]?.tile).toBe(drawn);
+    expect(() => controller.previewReconnect(token)).not.toThrow();
+    controller.dispose();
+  });
+
+  it('重连当前出牌者后重置为完整出牌倒计时', async () => {
+    const scheduler = new FakeScheduler();
+    const { controller } = makeController({
+      scheduler,
+      now: () => scheduler.now,
+      seedFactory: () => 42,
+      turnTimeoutMs: 20_000,
+    });
+    controller.join('s0', '甲');
+    controller.join('s1', '乙');
+    expectOk(send(controller, 's0', { type: 'fillBot', seat: 2, difficulty: 'easy' }));
+    expectOk(send(controller, 's0', { type: 'fillBot', seat: 3, difficulty: 'easy' }));
+    expectOk(send(controller, 's0', { type: 'startGame' }));
+    await scheduler.advance(0);
+    const token = controller.getReconnectTokenForSession('s0');
+    const drawn = viewOf(controller, 0)!.drawnTile!;
+    controller.disconnect('s0');
+    await scheduler.advance(5_000);
+    controller.reconnect('s0b', token);
+    expect(controller.getPublicState()?.turnDeadlineAt).toBe(25_000);
+    await scheduler.advance(19_999);
+    expect(viewOf(controller, 0)!.discards).toHaveLength(0);
+    await scheduler.advance(1);
+    expect(viewOf(controller, 0)!.discards[0]?.tile).toBe(drawn);
+    controller.dispose();
+  });
+
+  it('turnTimeoutMs 非正整数时拒绝构造', () => {
+    expect(() => makeController({ turnTimeoutMs: 0 })).toThrow(RangeError);
+    expect(() => makeController({ turnTimeoutMs: 1.5 })).toThrow(RangeError);
   });
 });
 

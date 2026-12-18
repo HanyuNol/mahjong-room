@@ -109,6 +109,9 @@ export interface PublicRoomView {
   round: number;
   nextDealerSeat: SeatIndex;
   ruleConfig: PublicRuleConfigView;
+  /** 当前真人出牌回合的截止时间（服务端毫秒时间戳；0 表示无倒计时）。 */
+  turnDeadlineAt: number;
+  turnTimeoutMs: number;
   revision: number;
 }
 

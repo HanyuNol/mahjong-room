@@ -261,8 +261,12 @@ test.describe('账号与云端战绩（FR-14）', () => {
       await host.getByTestId('start-game').click();
       await expect(host.getByTestId('table-view')).toBeVisible();
       await expect(guest.getByTestId('table-view')).toBeVisible();
-      await expect(host.getByTestId('room-history-button')).toBeVisible();
-      await expect(guest.getByTestId('room-history-button')).toBeVisible();
+      for (const page of [host, guest]) {
+        await page.getByTestId('table-menu-button').click();
+        await expect(page.getByTestId('table-menu')).toBeVisible();
+        await expect(page.getByTestId('room-history-button')).toBeVisible();
+        await page.getByTestId('table-menu-close').click();
+      }
       await expect(host.getByTestId('table-rule-label')).toContainText('标准 8 番');
 
       await playOnlineToSettlement([host, guest]);

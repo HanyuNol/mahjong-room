@@ -35,7 +35,8 @@ const INITIAL_STATE_TIMEOUT_MS = 6000;
 const DEFAULT_DEV_SERVER_URL = 'http://127.0.0.1:2567';
 const RECONNECT_INITIAL_DELAY_MS = 500;
 const RECONNECT_MAX_DELAY_MS = 4000;
-const DEFAULT_RECONNECT_TIMEOUT_MS = 60_000;
+const DEFAULT_RECONNECT_TIMEOUT_MS = 300_000;
+const DEFAULT_TURN_TIMEOUT_MS = 20_000;
 const RECONNECT_EXPIRED_FALLBACK_MESSAGE = '重连已过期或令牌无效，请重新加入房间';
 
 export function computeReconnectDelay(attemptIndex: number): number {
@@ -65,6 +66,8 @@ interface RawRoomState {
   nextDealerSeat?: unknown;
   ruleMinFan?: unknown;
   ruleAllowRobbingKong?: unknown;
+  turnDeadlineAt?: unknown;
+  turnTimeoutMs?: unknown;
   handHistoryJson?: unknown;
   revision?: unknown;
   privateViews?: RawPrivateView[];
@@ -109,8 +112,11 @@ function createInitialSnapshot(): OnlineRoomSnapshot {
     playerView: null,
     awaitingHuman: false,
     handHistory: [],
+    turnTimer: null,
     roomCode: '',
     connectionState: 'idle',
+    turnDeadlineAt: 0,
+    turnTimeoutMs: DEFAULT_TURN_TIMEOUT_MS,
     revision: 0,
   };
 }
@@ -880,6 +886,18 @@ class OnlineRoomSessionImpl implements OnlineRoomSession {
     const round = typeof raw.round === 'number' ? raw.round : 0;
     const ruleConfig = parseRuleConfigSnapshot(raw);
     const handHistory = parseHandHistoryJson(raw.handHistoryJson);
+    const turnDeadlineAt =
+      typeof raw.turnDeadlineAt === 'number' &&
+      Number.isFinite(raw.turnDeadlineAt) &&
+      raw.turnDeadlineAt > 0
+        ? raw.turnDeadlineAt
+        : 0;
+    const turnTimeoutMs =
+      typeof raw.turnTimeoutMs === 'number' &&
+      Number.isInteger(raw.turnTimeoutMs) &&
+      raw.turnTimeoutMs > 0
+        ? raw.turnTimeoutMs
+        : DEFAULT_TURN_TIMEOUT_MS;
     const revision = typeof raw.revision === 'number' ? raw.revision : 0;
     const awaitingHuman =
       status === 'playing' &&
@@ -909,8 +927,14 @@ class OnlineRoomSessionImpl implements OnlineRoomSession {
       playerView,
       awaitingHuman,
       handHistory,
+      turnTimer:
+        status === 'playing' && turnDeadlineAt > 0 && playerView !== null
+          ? { seat: playerView.currentSeat, deadlineAt: turnDeadlineAt, timeoutMs: turnTimeoutMs }
+          : null,
       roomCode,
       connectionState: this.connectionState,
+      turnDeadlineAt,
+      turnTimeoutMs,
       revision,
     };
     const wasReady = this.stateReady;

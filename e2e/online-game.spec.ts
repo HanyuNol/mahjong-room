@@ -149,12 +149,20 @@ test.describe('在线好友房间', () => {
       await host.getByTestId('start-game').click();
       await expect(host.getByTestId('table-view')).toBeVisible();
       await expect(guest.getByTestId('table-view')).toBeVisible();
-      await expect(host.getByTestId('table-room-code')).toContainText(roomCode);
-      await expect(guest.getByTestId('table-room-code')).toContainText(roomCode);
+      for (const page of [host, guest]) {
+        await page.getByTestId('table-menu-button').click();
+        await expect(page.getByTestId('table-menu')).toBeVisible();
+        await expect(page.getByTestId('table-room-code')).toContainText(roomCode);
+        await page.getByTestId('table-menu-close').click();
+        await expect(page.getByTestId('table-menu')).toHaveCount(0);
+      }
       await expect(guest.getByTestId('phase-status')).toBeVisible();
       await expectNoHorizontalOverflow(host);
       await expectNoHorizontalOverflow(guest);
+      await expectMinTouchTarget(guest.getByTestId('table-menu-button'), '手机牌桌退出按钮');
+      await guest.getByTestId('table-menu-button').click();
       await expectMinTouchTarget(guest.getByTestId('table-leave-room'), '手机牌桌离开房间');
+      await guest.getByTestId('table-menu-close').click();
       await expect(guest.getByTestId('hand-row')).toBeVisible();
 
       // 双端各自只显示自己的手牌，对手区为隐藏占位
@@ -343,7 +351,7 @@ test.describe('在线断线重连与解散（FR-08）', () => {
       const roundBefore = (await guest.getByTestId('round-label').textContent())!.trim();
       expect(wallBefore.length).toBeGreaterThan(0);
 
-      const resumeRaw = await guest.evaluate(() => sessionStorage.getItem('mahjong.online.resume'));
+      const resumeRaw = await guest.evaluate(() => localStorage.getItem('mahjong.online.resume'));
       expect(resumeRaw).not.toBeNull();
       const resumeBefore = JSON.parse(resumeRaw!) as {
         roomCode: string;
@@ -354,11 +362,15 @@ test.describe('在线断线重连与解散（FR-08）', () => {
       const bodyText = await guest.locator('body').innerText();
       expect(bodyText).not.toContain(resumeBefore.reconnectToken);
 
-      // 牌桌：仅房主有解散入口
+      // 牌桌：仅房主有解散入口（位于悬浮退出菜单内）
+      await host.getByTestId('table-menu-button').click();
       await expect(host.getByTestId('dissolve-room')).toBeVisible();
+      await host.getByTestId('table-menu-close').click();
+      await guest.getByTestId('table-menu-button').click();
       await expect(guest.getByTestId('dissolve-room')).toHaveCount(0);
+      await guest.getByTestId('table-menu-close').click();
 
-      // 刷新页面：通过 sessionStorage 令牌自动恢复同一座位与手牌
+      // 刷新页面：通过 localStorage 令牌自动恢复同一座位与手牌
       await guest.reload();
       await expect(guest.getByTestId('table-view')).toBeVisible({ timeout: 20_000 });
       await expect(guest.getByTestId('wall-remaining')).toHaveText(wallBefore);
@@ -368,7 +380,7 @@ test.describe('在线断线重连与解散（FR-08）', () => {
         timeout: 10_000,
       });
       const resumeAfterReloadRaw = await guest.evaluate(() =>
-        sessionStorage.getItem('mahjong.online.resume'),
+        localStorage.getItem('mahjong.online.resume'),
       );
       const resumeAfterReload = JSON.parse(resumeAfterReloadRaw!) as {
         roomCode: string;
@@ -412,10 +424,8 @@ test.describe('在线断线重连与解散（FR-08）', () => {
       await expect(host.getByTestId('online-room-closed')).toBeVisible({ timeout: 10_000 });
       await expect(guest.getByTestId('online-room-closed')).toBeVisible({ timeout: 10_000 });
       await expect(guest.getByTestId('online-room-closed')).toContainText('房间已解散');
-      expect(await host.evaluate(() => sessionStorage.getItem('mahjong.online.resume'))).toBeNull();
-      expect(
-        await guest.evaluate(() => sessionStorage.getItem('mahjong.online.resume')),
-      ).toBeNull();
+      expect(await host.evaluate(() => localStorage.getItem('mahjong.online.resume'))).toBeNull();
+      expect(await guest.evaluate(() => localStorage.getItem('mahjong.online.resume'))).toBeNull();
       await host.getByTestId('online-back-entry').click();
       await guest.getByTestId('online-back-entry').click();
       await expect(host.getByTestId('online-entry-view')).toBeVisible();
@@ -480,10 +490,8 @@ test.describe('在线断线重连与解散（FR-08）', () => {
       await expect(host.getByTestId('online-room-closed')).toBeVisible({ timeout: 10_000 });
       await expect(guest.getByTestId('online-room-closed')).toBeVisible({ timeout: 10_000 });
       await expect(host.getByTestId('online-room-closed')).toContainText('房间已解散');
-      expect(await host.evaluate(() => sessionStorage.getItem('mahjong.online.resume'))).toBeNull();
-      expect(
-        await guest.evaluate(() => sessionStorage.getItem('mahjong.online.resume')),
-      ).toBeNull();
+      expect(await host.evaluate(() => localStorage.getItem('mahjong.online.resume'))).toBeNull();
+      expect(await guest.evaluate(() => localStorage.getItem('mahjong.online.resume'))).toBeNull();
       await host.getByTestId('online-back-entry').click();
       await guest.getByTestId('online-back-entry').click();
       await expect(host.getByTestId('online-entry-view')).toBeVisible();
@@ -509,7 +517,7 @@ test.describe('在线断线重连与解散（FR-08）', () => {
     await expect(page.getByTestId('lobby-view')).toBeVisible();
     const roomCode = (await page.getByTestId('online-room-code').textContent())!.trim();
     await page.addInitScript((code) => {
-      sessionStorage.setItem(
+      localStorage.setItem(
         'mahjong.online.resume',
         JSON.stringify({
           roomCode: code,
@@ -521,6 +529,6 @@ test.describe('在线断线重连与解散（FR-08）', () => {
     await expect(page.getByTestId('online-entry-view')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('error-banner')).toContainText('重连已过期或令牌无效');
     await expect(page.getByTestId('online-room-code-input')).toHaveValue(roomCode);
-    expect(await page.evaluate(() => sessionStorage.getItem('mahjong.online.resume'))).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('mahjong.online.resume'))).toBeNull();
   });
 });

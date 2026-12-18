@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getPlayerView } from '@mahjong/core';
 import { buildReplayStates, type LocalReplayRecord } from '../local';
 import { downloadReplay } from './replayDownload';
-import { SeatPanel } from './SeatPanel';
+import { RiverBoard, SeatPanel } from './SeatPanel';
 import { SettlementPanel } from './SettlementPanel';
 import { TileFace } from './TileFace';
 import type { RoomViewSnapshot, UiPublicSeats } from './types';
@@ -180,18 +180,20 @@ export function ReplayPlayer({ record, onClose }: ReplayPlayerProps) {
                 />
               ))}
               <div className="table-center" data-testid="replay-center">
-                <div className="wind-dial">
-                  <span className="dial-label">牌墙</span>
-                  <span className="dial-wall">
-                    {view.wallRemaining}
-                    <small>张</small>
-                  </span>
-                  <span className="dial-round">第 {record.round} 局</span>
-                  <span className="dial-meta">
-                    庄家 座位 {view.dealerSeat + 1} · 第 {step} / {totalSteps} 步
-                  </span>
-                  <span className="dial-meta dial-meta--status">{phaseLabel}</span>
-                </div>
+                <RiverBoard view={view} humanSeat={record.humanSeat}>
+                  <div className="wind-dial">
+                    <span className="dial-label">牌墙</span>
+                    <span className="dial-wall">
+                      {view.wallRemaining}
+                      <small>张</small>
+                    </span>
+                    <span className="dial-round">第 {record.round} 局</span>
+                    <span className="dial-meta">
+                      庄家 座位 {view.dealerSeat + 1} · 第 {step} / {totalSteps} 步
+                    </span>
+                    <span className="dial-meta dial-meta--status">{phaseLabel}</span>
+                  </div>
+                </RiverBoard>
               </div>
               <SeatPanel view={view} seats={seats} seat={record.humanSeat} position="bottom" />
             </div>

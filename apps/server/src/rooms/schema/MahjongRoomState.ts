@@ -31,6 +31,8 @@ export const MahjongRoomState = schema(
     nextDealerSeat: t.number().default(0),
     ruleMinFan: t.number().default(8),
     ruleAllowRobbingKong: t.boolean().default(true),
+    turnDeadlineAt: t.number().default(0),
+    turnTimeoutMs: t.number().default(20000),
     handHistoryJson: t.string().default('[]'),
     revision: t.number().default(0),
     privateViews: t.array(PrivateSeatView),

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PlayerView } from '@mahjong/core';
 import { OnlineCommandError, mapJoinError, mapRequestError } from '../src/online/errors';
 import {
@@ -136,6 +136,39 @@ describe('联机重连记录存储（resumeStorage）', () => {
     ]) {
       storage.data.set(RESUME_STORAGE_KEY, raw);
       expect(readResumeSession(storage)).toBeNull();
+    }
+  });
+
+  it('默认存取 localStorage，兼容读取并迁移旧 sessionStorage 记录', () => {
+    const local = createMemoryStorage();
+    const legacy = createMemoryStorage();
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('sessionStorage', legacy);
+    try {
+      saveResumeSession({ roomCode: 'abc234', reconnectToken: 'tok-local' });
+      expect(local.data.get(RESUME_STORAGE_KEY)).toBe(
+        JSON.stringify({ roomCode: 'ABC234', reconnectToken: 'tok-local' }),
+      );
+      clearResumeSession();
+      expect(local.data.has(RESUME_STORAGE_KEY)).toBe(false);
+
+      legacy.data.set(
+        RESUME_STORAGE_KEY,
+        JSON.stringify({ roomCode: 'HJK234', reconnectToken: 'tok-legacy' }),
+      );
+      expect(readResumeSession()).toEqual({
+        roomCode: 'HJK234',
+        reconnectToken: 'tok-legacy',
+      });
+      expect(local.data.get(RESUME_STORAGE_KEY)).toBe(
+        JSON.stringify({ roomCode: 'HJK234', reconnectToken: 'tok-legacy' }),
+      );
+      expect(legacy.data.has(RESUME_STORAGE_KEY)).toBe(false);
+
+      clearResumeSession();
+      expect(local.data.has(RESUME_STORAGE_KEY)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

@@ -8,6 +8,9 @@ export type OnlineClosedReason = 'host_dissolved' | 'abandoned' | 'lobby_timeout
 export interface OnlineRoomSnapshot extends RoomViewSnapshot {
   roomCode: string;
   connectionState: OnlineConnectionState;
+  /** FR-15：服务端当前真人出牌截止时间（0 表示无倒计时）。 */
+  turnDeadlineAt: number;
+  turnTimeoutMs: number;
   revision: number;
   closedReason?: OnlineClosedReason;
 }

@@ -11,6 +11,13 @@ export type UiPublicSeat =
 
 export type UiPublicSeats = [UiPublicSeat, UiPublicSeat, UiPublicSeat, UiPublicSeat];
 
+export interface TurnTimerView {
+  seat: SeatIndex;
+  /** 服务端毫秒时间戳；客户端据此计算剩余秒数。 */
+  deadlineAt: number;
+  timeoutMs: number;
+}
+
 export interface RoomViewSnapshot {
   status: RoomViewStatus;
   hostSeat: SeatIndex;
@@ -23,6 +30,8 @@ export interface RoomViewSnapshot {
   awaitingHuman: boolean;
   /** FR-14：在线好友房本房已结算局公开摘要（本地快照无该字段）。 */
   handHistory?: OnlineHandRecord[];
+  /** FR-15：在线真人出牌回合倒计时（本地单机无该字段）。 */
+  turnTimer?: TurnTimerView | null;
 }
 
 export type OnlineConnectionState =

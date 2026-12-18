@@ -16,6 +16,7 @@ import {
   DEFAULT_EMPTY_ROOM_CLEANUP_MS,
   DEFAULT_LOBBY_AUTO_DISSOLVE_MS,
   DEFAULT_RECONNECT_WINDOW_MS,
+  DEFAULT_TURN_TIMEOUT_MS,
 } from './online/OnlineRoomController';
 
 export interface MahjongServerConfig extends MahjongRoomConfig {
@@ -94,6 +95,7 @@ export function createMahjongServer(config: MahjongServerConfig = {}): Server {
   const roomConfig: MahjongRoomConfig = {
     ...config,
     now,
+    turnTimeoutMs: config.turnTimeoutMs ?? parseEnvMs('TURN_TIMEOUT_MS', DEFAULT_TURN_TIMEOUT_MS),
     reconnectWindowMs:
       config.reconnectWindowMs ?? parseEnvMs('RECONNECT_WINDOW_MS', DEFAULT_RECONNECT_WINDOW_MS),
     emptyRoomCleanupMs:

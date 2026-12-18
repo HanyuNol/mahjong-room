@@ -186,7 +186,7 @@ test.describe('本地 1 真人 + 3 人机完整流程', () => {
     const handRow = page.getByTestId('hand-row');
     await expect(handRow).toBeVisible();
     await expectWithinViewport(handRow, page, '手牌区');
-    await expectWithinViewport(page.getByTestId('table-topbar'), page, '牌桌顶栏');
+    await expectWithinViewport(page.getByTestId('table-menu-button'), page, '牌桌悬浮菜单');
     const actionBar = page.getByTestId('action-bar');
     await expect(actionBar).toBeVisible();
     await expectWithinViewport(actionBar, page, '操作栏');

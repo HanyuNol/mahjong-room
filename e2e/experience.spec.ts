@@ -212,6 +212,8 @@ test.describe('体验完善与无障碍（FR-12）', () => {
     await page.getByTestId('start-game').click();
     await expect(page.getByTestId('table-view')).toBeVisible();
 
+    await page.getByTestId('table-menu-button').click();
+    await expect(page.getByTestId('table-menu')).toBeVisible();
     const tableToggle = page.getByTestId('table-view').getByTestId('sound-toggle');
     await expect(tableToggle).toHaveAttribute('aria-pressed', 'true');
     await expectMinTouchTarget(tableToggle, '牌桌音效开关');

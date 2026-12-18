@@ -37,6 +37,8 @@ interface RawRoomState {
   nextDealerSeat: number;
   ruleMinFan: number;
   ruleAllowRobbingKong: boolean;
+  turnDeadlineAt: number;
+  turnTimeoutMs: number;
   handHistoryJson: string;
   revision: number;
   privateViews: RawPrivateView[];
@@ -139,6 +141,8 @@ function publicState(room: TestRoom): PublicRoomView {
       minFan: state.ruleMinFan as PublicRoomView['ruleConfig']['minFan'],
       allowRobbingKong: state.ruleAllowRobbingKong,
     },
+    turnDeadlineAt: state.turnDeadlineAt,
+    turnTimeoutMs: state.turnTimeoutMs,
     revision: state.revision,
   };
 }
@@ -206,6 +210,8 @@ describe('在线房间网络与状态隔离', () => {
       hostSeat: 0,
       round: 0,
       nextDealerSeat: 0,
+      turnDeadlineAt: 0,
+      turnTimeoutMs: 20_000,
     });
     expect(host.state.privateViews.filter((entry) => entry.json !== undefined)).toHaveLength(1);
     expect(host.state.handHistoryJson).toBe('[]');
@@ -483,13 +489,15 @@ describe('在线断线重连网络集成（FR-08）', () => {
     await host.leave();
   });
 
-  it('对局中过期保留离线座位但旧令牌失效；无真人连接清理到期销毁房间', async () => {
+  it('对局中超过重连窗口仍可重连回原座位；无真人连接清理销毁后令牌失效', async () => {
     const host = await createRoom('甲');
     const guest = await joinRoom(host.roomId, '乙');
     expectOk(await send(host, { type: 'fillBot', seat: 2, difficulty: 'easy' }));
     expectOk(await send(host, { type: 'fillBot', seat: 3, difficulty: 'easy' }));
     expectOk(await send(host, { type: 'startGame' }));
     await waitFor(() => host.state.status === 'playing');
+    expect(host.state.turnTimeoutMs).toBe(20_000);
+    expect(host.state.turnDeadlineAt).toBeGreaterThan(0);
     const token = ownReconnectToken(guest);
     await guest.leave(false);
     await waitFor(
@@ -498,15 +506,20 @@ describe('在线断线重连网络集成（FR-08）', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 450));
     expect(host.state.status).toBe('playing');
     expect(host.state.seats[1]).toMatchObject({ kind: 'human', connected: false });
-    await expect(reconnectRoom(host.roomId, token)).rejects.toThrow(/重连已过期/);
 
-    await host.leave(false);
+    // FR-15：playing 阶段重连窗口到期后仍可凭令牌回到原座位。
+    const restoredGuest = await reconnectRoom(host.roomId, token);
+    await restoredGuest.waitForInitialState();
+    expect(ownPrivateView(restoredGuest).seat).toBe(1);
     await waitFor(
-      () => testServer.getRoomById(host.roomId) === undefined,
-      3000,
-      '无真人连接清理到期后房间应被销毁',
+      () => host.state.seats[1]?.kind === 'human' && host.state.seats[1]?.connected === true,
     );
-    await expect(reconnectRoom(host.roomId, token)).rejects.toThrow();
+    const rotatedToken = ownReconnectToken(restoredGuest);
+    expect(rotatedToken).not.toBe(token);
+
+    expectOk(await send(host, { type: 'dissolveRoom' }));
+    await waitFor(() => testServer.getRoomById(host.roomId) === undefined, 3000);
+    await expect(reconnectRoom(host.roomId, rotatedToken)).rejects.toThrow();
   });
 
   it('离线真人响应窗口超时自动过并广播公开 claimTimeout', async () => {

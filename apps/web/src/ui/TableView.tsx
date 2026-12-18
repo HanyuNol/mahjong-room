@@ -3,10 +3,11 @@ import type { Action, PlayerView, Tile } from '@mahjong/core';
 import { ActionBar } from './ActionBar';
 import { DissolveConfirm } from './DissolveConfirm';
 import type { RunCommand } from './RoomCommand';
-import { SeatPanel } from './SeatPanel';
+import { RiverBoard, SeatPanel, type SeatCountdown } from './SeatPanel';
 import { SettlementPanel } from './SettlementPanel';
 import { TileFace } from './TileFace';
-import type { OnlineConnectionState, RoomViewSnapshot } from './types';
+import type { OnlineConnectionState, RoomViewSnapshot, TurnTimerView } from './types';
+import { useFocusTrap } from './useFocusTrap';
 import { useSoundPreference } from './useSoundPreference';
 import {
   SEAT_INDICES,
@@ -49,6 +50,20 @@ interface SelectedTile {
   tile: Tile;
 }
 
+function useTurnCountdown(timer: TurnTimerView | null | undefined): SeatCountdown | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (timer === null || timer === undefined) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [timer]);
+  if (timer === null || timer === undefined) return null;
+  const currentNow = Math.max(now, Date.now());
+  const remainingMs = Math.max(0, timer.deadlineAt - currentNow);
+  const ratio = timer.timeoutMs > 0 ? Math.max(0, Math.min(1, remainingMs / timer.timeoutMs)) : 0;
+  return { remainingSeconds: Math.ceil(remainingMs / 1000), ratio };
+}
+
 export function TableView({
   snapshot,
   runCommand,
@@ -63,15 +78,31 @@ export function TableView({
   const [locked, setLocked] = useState(false);
   const [dissolveOpen, setDissolveOpen] = useState(false);
   const [dissolveBusy, setDissolveBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useFocusTrap<HTMLElement>(menuOpen);
   const lockedRef = useRef(false);
   const previousSnapshotRef = useRef<RoomViewSnapshot | null>(null);
   const { soundEnabled, toggleSound, playSound } = useSoundPreference();
+  const countdown = useTurnCountdown(snapshot.turnTimer ?? null);
 
   useEffect(() => {
     lockedRef.current = false;
     setLocked(false);
     setSelected(null);
   }, [snapshot]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return;
+      const active = document.activeElement;
+      if (active instanceof Node && menuRef.current?.contains(active)) {
+        setMenuOpen(false);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [menuOpen, menuRef]);
 
   useEffect(() => {
     const previous = previousSnapshotRef.current;
@@ -123,6 +154,9 @@ export function TableView({
     activeSelected !== null && discardable.has(activeSelected.tile) ? activeSelected.tile : null;
   const waitingText = snapshot.status === 'playing' && !snapshot.awaitingHuman ? status.text : null;
   const opponentSeats = SEAT_INDICES.filter((seat) => seat !== snapshot.humanSeat);
+  const turnTimer = snapshot.turnTimer ?? null;
+  const countdownFor = (seat: number): SeatCountdown | null =>
+    turnTimer !== null && turnTimer.seat === seat ? countdown : null;
 
   function submitAction(action: Action): void {
     if (lockedRef.current) return;
@@ -150,6 +184,7 @@ export function TableView({
 
   function handleLeave(): void {
     if (online === null) return;
+    setMenuOpen(false);
     void runCommand(() => online.onLeave());
   }
 
@@ -163,6 +198,11 @@ export function TableView({
   }
 
   const canDissolve = online !== null && online.isHost && online.onDissolveRoom !== undefined;
+  const hasMenu =
+    online !== null ||
+    onOpenRules !== undefined ||
+    onOpenRoomHistory !== undefined ||
+    soundEnabled !== undefined;
 
   return (
     <section
@@ -182,92 +222,129 @@ export function TableView({
       </div>
 
       <div className="table-main">
-        <header className="table-topbar" data-testid="table-topbar">
-          <span className="topbar-title">大众麻将</span>
-          <span className="topbar-chip" data-testid="round-label">
-            第 {snapshot.round} 局
-          </span>
-          <span className="topbar-chip">
-            牌墙剩余 <strong data-testid="wall-remaining">{view.wallRemaining}</strong>
-          </span>
-          <span
-            className="topbar-chip topbar-rule-chip"
-            data-testid="table-rule-label"
-            title={formatRuleConfigLabel(snapshot.ruleConfig)}
-          >
-            {formatRuleConfigShort(snapshot.ruleConfig)}
-          </span>
-          {online !== null ? (
-            <>
-              <span className="topbar-chip" data-testid="table-room-code">
-                房间 {online.roomCode}
-              </span>
-              <button
-                type="button"
-                className="topbar-leave"
-                data-testid="table-leave-room"
-                onClick={handleLeave}
+        {hasMenu ? (
+          <div className="table-menu-anchor">
+            <button
+              type="button"
+              className="table-menu-trigger"
+              data-testid="table-menu-button"
+              aria-label={online !== null ? '打开退出菜单' : '打开牌桌菜单'}
+              aria-haspopup="dialog"
+              aria-expanded={menuOpen}
+              onClick={() => {
+                playSound('click');
+                setMenuOpen((open) => !open);
+              }}
+            >
+              {online !== null ? '退出' : '菜单'}
+            </button>
+            {menuOpen ? (
+              <div
+                className="table-menu-backdrop"
+                data-testid="table-menu"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setMenuOpen(false);
+                }}
               >
-                离开房间
-              </button>
-              {canDissolve && snapshot.status !== 'settled' ? (
-                <button
-                  type="button"
-                  className="topbar-leave topbar-dissolve"
-                  data-testid="dissolve-room"
-                  disabled={dissolveBusy}
-                  onClick={() => setDissolveOpen(true)}
+                <section
+                  className="table-menu-panel"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="牌桌菜单"
+                  ref={menuRef}
                 >
-                  解散房间
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          {onOpenRoomHistory !== undefined ? (
-            <button
-              type="button"
-              className="topbar-action"
-              data-testid="room-history-button"
-              onClick={() => {
-                playSound('click');
-                onOpenRoomHistory();
-              }}
-            >
-              本房对局
-            </button>
-          ) : null}
-          {onOpenRules !== undefined ? (
-            <button
-              type="button"
-              className="topbar-action"
-              data-testid="rules-button"
-              onClick={() => {
-                playSound('click');
-                onOpenRules();
-              }}
-            >
-              规则
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="topbar-action"
-            data-testid="sound-toggle"
-            aria-pressed={soundEnabled}
-            aria-label={soundEnabled ? '关闭音效' : '开启音效'}
-            onClick={toggleSound}
-          >
-            {soundEnabled ? '音效开' : '音效关'}
-          </button>
-          <span
-            className={`phase-status phase-status--${status.tone}`}
-            data-testid="phase-status"
-            role="status"
-            aria-live="polite"
-          >
-            {status.text}
-          </span>
-        </header>
+                  <header className="table-menu-head">
+                    <div>
+                      <span className="table-menu-eyebrow">对局菜单</span>
+                      <strong className="table-menu-title">
+                        {online !== null ? (
+                          <span data-testid="table-room-code">房间 {online.roomCode}</span>
+                        ) : (
+                          '大众麻将'
+                        )}
+                      </strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="table-menu-close"
+                      data-testid="table-menu-close"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      继续游戏
+                    </button>
+                  </header>
+                  <div className="table-menu-list">
+                    {onOpenRoomHistory !== undefined ? (
+                      <button
+                        type="button"
+                        className="table-menu-item"
+                        data-testid="room-history-button"
+                        onClick={() => {
+                          playSound('click');
+                          onOpenRoomHistory();
+                        }}
+                      >
+                        <span>本房对局</span>
+                        <small>{snapshot.handHistory?.length ?? 0} 局</small>
+                      </button>
+                    ) : null}
+                    {onOpenRules !== undefined ? (
+                      <button
+                        type="button"
+                        className="table-menu-item"
+                        data-testid="rules-button"
+                        onClick={() => {
+                          playSound('click');
+                          onOpenRules();
+                        }}
+                      >
+                        <span>规则说明</span>
+                        <small>国标 · 82 番</small>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="table-menu-item"
+                      data-testid="sound-toggle"
+                      aria-pressed={soundEnabled}
+                      aria-label={soundEnabled ? '关闭音效' : '开启音效'}
+                      onClick={toggleSound}
+                    >
+                      <span>音效</span>
+                      <small>{soundEnabled ? '音效开' : '音效关'}</small>
+                    </button>
+                    {canDissolve && snapshot.status !== 'settled' ? (
+                      <button
+                        type="button"
+                        className="table-menu-item table-menu-item--danger"
+                        data-testid="dissolve-room"
+                        disabled={dissolveBusy}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setDissolveOpen(true);
+                        }}
+                      >
+                        <span>解散房间</span>
+                        <small>房主操作</small>
+                      </button>
+                    ) : null}
+                    {online !== null ? (
+                      <button
+                        type="button"
+                        className="table-menu-item table-menu-item--danger"
+                        data-testid="table-leave-room"
+                        onClick={handleLeave}
+                      >
+                        <span>离开房间</span>
+                        <small>保留他人房间</small>
+                      </button>
+                    ) : null}
+                  </div>
+                </section>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="table-board">
           {opponentSeats.map((seat) => (
@@ -277,22 +354,47 @@ export function TableView({
               seats={snapshot.seats}
               seat={seat}
               position={positions[seat]}
+              countdown={countdownFor(seat)}
             />
           ))}
 
           <div className="table-center" data-testid="table-center" aria-label="牌墙与局况">
-            <div className="wind-dial">
-              <span className="dial-label">牌墙</span>
-              <span className="dial-wall" data-testid="dial-wall-remaining">
-                {view.wallRemaining}
-                <small>张</small>
-              </span>
-              <span className="dial-round">第 {snapshot.round} 局</span>
-              <span className="dial-meta">
-                {getRoundWindLabel(view.roundWind)} · 庄家 座位 {view.dealerSeat + 1}
-              </span>
-              <span className="dial-meta dial-meta--status">{status.text}</span>
-            </div>
+            <RiverBoard view={view} humanSeat={snapshot.humanSeat}>
+              <div className="wind-dial">
+                <div className="wind-compass" aria-hidden="true">
+                  <span className="compass-wind compass-wind--east">东</span>
+                  <span className="compass-wind compass-wind--south">南</span>
+                  <span className="compass-wind compass-wind--west">西</span>
+                  <span className="compass-wind compass-wind--north">北</span>
+                </div>
+                <span className="dial-label">牌墙剩余</span>
+                <span className="dial-wall" data-testid="dial-wall-remaining">
+                  <strong data-testid="wall-remaining">{view.wallRemaining}</strong>
+                  <small>张</small>
+                </span>
+                <span className="dial-round" data-testid="round-label">
+                  第 {snapshot.round} 局
+                </span>
+                <span className="dial-meta">
+                  {getRoundWindLabel(view.roundWind)} · 庄家 座位 {view.dealerSeat + 1}
+                </span>
+                <span
+                  className="dial-rule"
+                  data-testid="table-rule-label"
+                  title={formatRuleConfigLabel(snapshot.ruleConfig)}
+                >
+                  {formatRuleConfigShort(snapshot.ruleConfig)}
+                </span>
+                <span
+                  className={`phase-status phase-status--${status.tone}`}
+                  data-testid="phase-status"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {status.text}
+                </span>
+              </div>
+            </RiverBoard>
           </div>
 
           <SeatPanel
@@ -300,6 +402,7 @@ export function TableView({
             seats={snapshot.seats}
             seat={snapshot.humanSeat}
             position="bottom"
+            countdown={countdownFor(snapshot.humanSeat)}
           />
         </div>
 

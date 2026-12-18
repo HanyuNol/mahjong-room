@@ -120,12 +120,16 @@ test.describe('规则变体（FR-13）', () => {
     await expect(page.getByTestId('table-view')).toBeVisible();
     await expect(page.getByTestId('table-rule-label')).toContainText('休闲 4 番');
     await expect(page.getByTestId('table-rule-label')).toHaveAttribute('title', /不可抢杠和/);
+    await page.getByTestId('table-menu-button').click();
+    await expect(page.getByTestId('table-menu')).toBeVisible();
     await page.getByTestId('rules-button').click();
     await expect(page.getByTestId('rules-dialog')).toBeVisible();
     await expect(page.getByTestId('rules-body')).toContainText('规则变体');
     await expect(page.getByTestId('rules-body')).toContainText('休闲 4 番');
     await page.getByTestId('rules-close').click();
     await expect(page.getByTestId('rules-dialog')).toBeHidden();
+    await page.getByTestId('table-menu-close').click();
+    await expect(page.getByTestId('table-menu')).toHaveCount(0);
 
     // 完成一局：结算/记录/回放展示当手规则
     await playHandByClicks(page);
@@ -241,6 +245,8 @@ test.describe('规则变体（FR-13）', () => {
       await expect(guest.getByTestId('table-rule-label')).toContainText('休闲 4 番');
       await expect(guest.getByTestId('table-rule-label')).toHaveAttribute('title', /不可抢杠和/);
 
+      await host.getByTestId('table-menu-button').click();
+      await expect(host.getByTestId('table-menu')).toBeVisible();
       await host.getByTestId('dissolve-room').click();
       await expect(host.getByTestId('dissolve-dialog')).toBeVisible();
       await host.getByTestId('dissolve-confirm').click();

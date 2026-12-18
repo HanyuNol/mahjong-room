@@ -2,6 +2,7 @@ import {
   DEFAULT_RULE_CONFIG,
   applyAction,
   createGame,
+  getLegalActions,
   isGameRuleError,
   isValidRuleConfig,
   type Action,
@@ -529,6 +530,38 @@ export function autoPassClaim(state: RoomState, seat: SeatIndex): RoomActionResu
     throw new RoomRuleError('ILLEGAL_ACTION', '该座位已经提交过响应');
   }
   return applyGameActionForSeat(state, seat, { type: 'claim', claim: { kind: 'pass' } });
+}
+
+/**
+ * 在线真人出牌回合超时自动打出：优先打出当前摸到的牌；若无摸牌（吃/碰后），
+ * 从合法出牌动作中选取最后一张手牌打出。不要求该真人 connected=true，不自动胡/杠。
+ */
+export function autoDiscard(state: RoomState, seat: SeatIndex): RoomActionResult {
+  assertOpen(state);
+  if (state.status !== 'playing' || state.game === null) {
+    throw new RoomRuleError('INVALID_STATE', '当前不在牌局进行阶段');
+  }
+  if (!isSeatIndex(seat)) {
+    throw new RoomRuleError('ILLEGAL_ACTION', `座位号不合法：${String(seat)}`);
+  }
+  if (state.game.phase !== 'discard') {
+    throw new RoomRuleError('INVALID_STATE', '当前不在出牌阶段');
+  }
+  if (state.game.currentSeat !== seat) {
+    throw new RoomRuleError('NOT_YOUR_TURN', '当前不是该座位的出牌回合');
+  }
+  const legal = getLegalActions(state.game, seat);
+  const discards = legal.filter(
+    (action): action is Extract<Action, { type: 'discard' }> => action.type === 'discard',
+  );
+  if (discards.length === 0) {
+    throw new RoomRuleError('ILLEGAL_ACTION', '当前没有可打出的牌');
+  }
+  const drawn = state.game.drawnTiles[seat];
+  const drawnDiscard =
+    drawn !== null ? discards.find((action) => action.tile === drawn) : undefined;
+  const chosen = drawnDiscard ?? discards[discards.length - 1]!;
+  return applyGameActionForSeat(state, seat, chosen);
 }
 
 export function returnToLobby(state: RoomState, actorPlayerId: string): RoomActionResult {

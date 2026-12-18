@@ -3,6 +3,7 @@ import { createRuleConfig, type Action, type SeatIndex, getLegalActions } from '
 import {
   RoomRuleError,
   assertValidRoomState,
+  autoDiscard,
   autoPassClaim,
   clearBot,
   createRoom,
@@ -844,6 +845,33 @@ describe('大厅断线保留、房主解散与响应超时自动过（FR-08）',
     const discardPhase = checked(startGame(setupRoom(1, 3), 'p0', 42)).state;
     expectRoomError(() => autoPassClaim(discardPhase, 0), 'INVALID_STATE');
     expectRoomError(() => autoPassClaim(offline, 1 as SeatIndex), 'NOT_YOUR_TURN');
+  });
+
+  it('autoDiscard 优先打摸到的牌，无摸牌时打出一张合法手牌，离线真人也可执行', () => {
+    const playing = checked(startGame(setupRoom(1, 3), 'p0', 42)).state;
+    const drawn = playing.game!.drawnTiles[0]!;
+    expect(drawn).not.toBeNull();
+    const offline = checked(setHumanConnected(playing, 'p0', false)).state;
+    const auto = checked(autoDiscard(offline, 0));
+    expect(auto.state.game!.discards.at(-1)?.tile).toBe(drawn);
+    assertValidRoomState(auto.state);
+    expectRoomError(() => autoDiscard(offline, 1 as SeatIndex), 'NOT_YOUR_TURN');
+    expectRoomError(() => autoDiscard(offline, 9 as SeatIndex), 'ILLEGAL_ACTION');
+
+    // 吃/碰后没有摸牌：手牌 14-3m 张全在 hands，自动打出合法出牌动作中的最后一张。
+    const noDrawn = JSON.parse(JSON.stringify(playing)) as RoomState;
+    const game = noDrawn.game!;
+    game.hands[0] = [...game.hands[0]!, game.drawnTiles[0]!];
+    game.drawnTiles[0] = null;
+    game.drawSources[0] = null;
+    assertValidRoomState(noDrawn);
+    const legalDiscards = getLegalActions(game, 0).filter((action) => action.type === 'discard');
+    const expected = legalDiscards[legalDiscards.length - 1]!.tile;
+    const fallback = checked(autoDiscard(noDrawn, 0));
+    expect(fallback.state.game!.discards.at(-1)?.tile).toBe(expected);
+
+    const claimState = findClaimForHumanResponder().room;
+    expectRoomError(() => autoDiscard(claimState, 0), 'INVALID_STATE');
   });
 });
 

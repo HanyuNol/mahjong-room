@@ -298,7 +298,7 @@ describe('OnlineRoomController 断线重连与清理（FR-08）', () => {
     controller.dispose();
   });
 
-  it('对局中过期保留离线座位且不代打；无真人清理超时销毁房间', async () => {
+  it('对局中超过重连窗口仍保留离线座位与令牌；无真人清理超时销毁房间', async () => {
     const disposals: string[] = [];
     const events: ServerEvent[] = [];
     const { controller, scheduler } = makeController({
@@ -337,13 +337,15 @@ describe('OnlineRoomController 断线重连与清理（FR-08）', () => {
       kind: 'human',
       connected: false,
     });
-    expect(() => controller.previewReconnect(hostToken)).toThrowError(/重连已过期/);
-    expect(() => controller.previewReconnect(guestToken)).toThrowError(/重连已过期/);
+    // FR-15：playing 阶段超过重连窗口仍允许凭原令牌回到原座位，不自动代打。
+    expect(() => controller.previewReconnect(hostToken)).not.toThrow();
+    expect(() => controller.previewReconnect(guestToken)).not.toThrow();
     expect(disposals).toEqual([]);
 
     await scheduler.advance(500);
     expect(disposals).toEqual(['abandoned']);
     expect(events).toContainEqual({ type: 'roomClosed', reason: 'abandoned' });
+    expect(() => controller.previewReconnect(hostToken)).toThrowError(/重连已过期/);
     controller.dispose();
   });
 
@@ -462,6 +464,44 @@ describe('OnlineRoomController 断线重连与清理（FR-08）', () => {
     expect(controller.getPublicState()?.status).toBe('settled');
     expectOk(send(controller, 'h', { type: 'dissolveRoom' }));
     expect(controller.getPublicState()?.status).toBe('closed');
+    controller.dispose();
+  });
+
+  it('对局结束进入 settled 时给已超时离线玩家重新一个完整重连窗口，窗口后释放座位', async () => {
+    const { controller, scheduler } = makeController({
+      seedFactory: () => 4,
+      reconnectWindowMs: 1000,
+      turnTimeoutMs: 100,
+      responseTimeoutMs: 100,
+    });
+    controller.join('h', '甲');
+    controller.join('g', '乙');
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 2, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'fillBot', seat: 3, difficulty: 'easy' }));
+    expectOk(send(controller, 'h', { type: 'startGame' }));
+    await scheduler.advance(0);
+    const guestToken = controller.getReconnectTokenForSession('g');
+    controller.disconnect('g');
+    await scheduler.advance(1000);
+    expect(controller.getPublicState()?.status).toBe('playing');
+    expect(() => controller.previewReconnect(guestToken)).not.toThrow();
+
+    // 离线玩家与未操作的真人由出牌倒计时/响应超时自动推进至结算。
+    let settled = false;
+    for (let step = 0; step < 5000; step += 1) {
+      await scheduler.advance(100);
+      if (controller.getPublicState()?.status === 'settled') {
+        settled = true;
+        break;
+      }
+    }
+    expect(settled).toBe(true);
+    // 进入 settled 时重新获得完整重连窗口。
+    await scheduler.advance(500);
+    expect(() => controller.previewReconnect(guestToken)).not.toThrow();
+    await scheduler.advance(500);
+    expect(controller.getPublicState()?.seats[1]).toEqual({ kind: 'empty' });
+    expect(() => controller.previewReconnect(guestToken)).toThrowError(/重连已过期/);
     controller.dispose();
   });
 });

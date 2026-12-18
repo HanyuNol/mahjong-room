@@ -24,6 +24,7 @@ export const ROOM_CODE_PRESENCE_CHANNEL = '$mahjong_rooms';
 
 export interface MahjongRoomConfig {
   responseTimeoutMs?: number;
+  turnTimeoutMs?: number;
   reconnectWindowMs?: number;
   emptyRoomCleanupMs?: number;
   lobbyAutoDissolveMs?: number;
@@ -112,6 +113,9 @@ export class MahjongRoom extends Room<{ state: MahjongRoomState }> {
     };
     if (this.roomConfig.responseTimeoutMs !== undefined) {
       controllerOptions.responseTimeoutMs = this.roomConfig.responseTimeoutMs;
+    }
+    if (this.roomConfig.turnTimeoutMs !== undefined) {
+      controllerOptions.turnTimeoutMs = this.roomConfig.turnTimeoutMs;
     }
     if (this.roomConfig.reconnectWindowMs !== undefined) {
       controllerOptions.reconnectWindowMs = this.roomConfig.reconnectWindowMs;
@@ -301,6 +305,8 @@ export class MahjongRoom extends Room<{ state: MahjongRoomState }> {
     this.state.nextDealerSeat = publicState.nextDealerSeat;
     this.state.ruleMinFan = publicState.ruleConfig.minFan;
     this.state.ruleAllowRobbingKong = publicState.ruleConfig.allowRobbingKong;
+    this.state.turnDeadlineAt = publicState.turnDeadlineAt;
+    this.state.turnTimeoutMs = publicState.turnTimeoutMs;
     this.state.handHistoryJson = JSON.stringify(this.controller.getHandHistory());
     this.state.revision = publicState.revision;
 
